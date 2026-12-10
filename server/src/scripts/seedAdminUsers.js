@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
 import { connectMongoDB } from '../config/mongodb.js'
-import { persistUserToBothDatabases } from '../utils/userPersistence.js'
+import { getUserFromMongo, persistUserToMongo } from '../utils/userPersistence.js'
 
 const adminAccounts = [
   { email: 'kyaw_thein_tun@miitverse.com', username: 'MiitVerse_ktt' },
@@ -19,12 +19,16 @@ export function buildPassword(account) {
 }
 
 async function main() {
-  await connectMongoDB()
+  const connection = await connectMongoDB()
+  if (!connection) {
+    throw new Error('MongoDB is unavailable; admins were not seeded.')
+  }
 
   for (const account of adminAccounts) {
+    const existingUser = await getUserFromMongo(account.email)
     const passwordHash = await bcrypt.hash(buildPassword(account), 10)
     const userData = {
-      id: randomUUID(),
+      id: existingUser?.id || randomUUID(),
       username: account.username,
       email: account.email,
       passwordHash,
@@ -33,8 +37,8 @@ async function main() {
       createdAt: new Date().toISOString(),
     }
 
-    const result = await persistUserToBothDatabases(userData)
-    console.log(`${account.email} -> admin seeded (mongo: ${result.mongoSaved}, neo4j: ${result.neo4jSaved})`)
+    await persistUserToMongo(userData)
+    console.log(`${account.email} -> admin seeded in MongoDB`)
   }
 }
 

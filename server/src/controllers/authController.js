@@ -2,13 +2,11 @@ import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import { randomInt, randomUUID } from 'node:crypto'
 
-import { driver } from '../config/neo4j.js'
 import { env } from '../config/env.js'
-import { isMongoUnavailableError } from '../config/mongodb.js'
 import { normalizeEmail, isPageAccountEmail, isValidRegistrationEmail } from '../utils/accountAccess.js'
 import { sendVerificationEmail, sendEmail } from '../utils/emailService.js'
 import { createPageRecord, getPageRecordByOwner as getPageRecordByOwnerFromPersistence } from '../utils/pagePersistence.js'
-import { persistUserToBothDatabases, getUserFromMongo, isNeo4jUnavailableError } from '../utils/userPersistence.js'
+import { persistUserToMongo, getUserFromMongo } from '../utils/userPersistence.js'
 import { buildPageAccountPayload } from '../utils/authAccountHelpers.js'
 import { pendingRegistrationStore } from '../utils/pendingRegistrations.js'
 import { getCanonicalClientOrigin } from '../utils/clientOrigins.js'
@@ -147,22 +145,13 @@ async function sendInvitationEmail(toEmail, req) {
   return sendEmail(toEmail, 'You are invited to join MiitVerse', html, text)
 }
 
-async function lookupUserInMongoSafely(identifier, getMongoUser = getUserFromMongo) {
+async function lookupUserInMongo(identifier, getMongoUser = getUserFromMongo) {
   const normalizedIdentifier = typeof identifier === 'string' ? identifier.trim() : ''
   if (!normalizedIdentifier) {
     return null
   }
 
-  try {
-    return await getMongoUser(normalizedIdentifier)
-  } catch (error) {
-    if (isMongoUnavailableError(error)) {
-      console.warn(`MongoDB lookup unavailable for ${normalizedIdentifier}; continuing in degraded mode`, error.message)
-      return null
-    }
-
-    throw error
-  }
+  return getMongoUser(normalizedIdentifier)
 }
 
 export async function doesUserAlreadyExist(email, deps = {}) {
@@ -170,37 +159,7 @@ export async function doesUserAlreadyExist(email, deps = {}) {
   if (!normalizedEmail) return false
 
   const getMongoUser = deps.getMongoUser || getUserFromMongo
-  const existingMongoUser = await lookupUserInMongoSafely(normalizedEmail, getMongoUser)
-  if (existingMongoUser) {
-    return true
-  }
-
-  const driverInstance = deps.driver || driver
-  const session = driverInstance.session()
-  try {
-    try {
-      const existing = await session.executeRead((tx) =>
-        tx.run(
-          `
-            MATCH (user:User)
-            WHERE user.email = $email
-            RETURN user
-            LIMIT 1
-          `,
-          { email: normalizedEmail }
-        )
-      )
-      return existing.records.length > 0
-    } catch (error) {
-      if (isNeo4jUnavailableError(error)) {
-        console.warn('Neo4j duplicate check unavailable; continuing with MongoDB.', error.message)
-        return false
-      }
-      throw error
-    }
-  } finally {
-    await session.close()
-  }
+  return Boolean(await lookupUserInMongo(normalizedEmail, getMongoUser))
 }
 
 export async function sendInvitations(req, res) {
@@ -266,40 +225,14 @@ export async function registerUser(req, res) {
     })
   }
 
-  const existingMongoEmail = await lookupUserInMongoSafely(normalizedEmail)
-  const existingMongoUsername = existingMongoEmail ? existingMongoEmail : await lookupUserInMongoSafely(trimmedUsername)
+  const existingMongoEmail = await lookupUserInMongo(normalizedEmail)
+  const existingMongoUsername = existingMongoEmail ? existingMongoEmail : await lookupUserInMongo(trimmedUsername)
 
   if (existingMongoEmail || existingMongoUsername) {
     return res.status(409).json({ message: 'User already exists' })
   }
 
-  const session = driver.session()
-
   try {
-    try {
-      const existing = await session.executeRead((tx) =>
-        tx.run(
-          `
-            MATCH (user:User)
-            WHERE user.email = $email OR user.username = $username
-            RETURN user
-            LIMIT 1
-          `,
-          { email: normalizedEmail, username: trimmedUsername }
-        )
-      )
-
-      if (existing.records.length > 0) {
-        return res.status(409).json({ message: 'User already exists' })
-      }
-    } catch (error) {
-      if (!isNeo4jUnavailableError(error)) {
-        throw error
-      }
-
-      console.warn('Neo4j duplicate check unavailable; continuing with MongoDB.', error.message)
-    }
-
     // Check whether the username is already pending for a different email.
     // Allow updating/resending for the same email (avoid blocking existing pending entries).
     const pendingRegistrations = getPendingRegistrations()
@@ -381,8 +314,6 @@ export async function registerUser(req, res) {
   } catch (error) {
     console.error('Registration error:', error)
     return res.status(500).json({ message: 'Registration failed' })
-  } finally {
-    await session.close()
   }
 }
 
@@ -432,57 +363,9 @@ export async function resendVerificationCode(req, res) {
 }
 
 export async function findPageAccountConflict(accountPayload, deps = {}) {
-  const { getUser = getUserFromMongo, driverInstance = driver } = deps
-
-  let existingEmailUser = null
-
-  try {
-    existingEmailUser = await getUser(accountPayload.email)
-  } catch (error) {
-    if (!isMongoUnavailableError(error)) {
-      throw error
-    }
-
-    console.warn('MongoDB page-account duplicate check unavailable; continuing with Neo4j.', error.message)
-  }
-
-  if (existingEmailUser) {
-    return { field: 'email', user: existingEmailUser }
-  }
-
-  const session = driverInstance.session()
-
-  try {
-    try {
-      const existing = await session.executeRead((tx) =>
-        tx.run(
-          `
-            MATCH (user:User)
-            WHERE user.email = $email
-            RETURN user
-            LIMIT 1
-          `,
-          { email: accountPayload.email }
-        )
-      )
-
-      if (existing.records.length === 0) {
-        return null
-      }
-
-      const user = getUserProperties(existing.records[0].get('user'))
-      return { field: 'email', user }
-    } catch (error) {
-      if (!isNeo4jUnavailableError(error)) {
-        throw error
-      }
-
-      console.warn('Neo4j page-account duplicate check unavailable; continuing with MongoDB.', error.message)
-      return null
-    }
-  } finally {
-    await session.close()
-  }
+  const getUser = deps.getUser || getUserFromMongo
+  const existingEmailUser = await getUser(accountPayload.email)
+  return existingEmailUser ? { field: 'email', user: existingEmailUser } : null
 }
 
 export async function doesPageAccountAlreadyExist(accountPayload, deps = {}) {
@@ -509,8 +392,6 @@ export async function createPageAccount(req, res) {
     })
   }
 
-  const session = driver.session()
-
   try {
     const passwordHash = await bcrypt.hash(accountPayload.password, 10)
     const createdAt = new Date().toISOString()
@@ -525,7 +406,7 @@ export async function createPageAccount(req, res) {
       createdAt,
     }
 
-    await persistUserToBothDatabases(mongoUserData)
+    await persistUserToMongo(mongoUserData)
 
     let pageRecord = null
     let pageRecordError = null
@@ -556,8 +437,6 @@ export async function createPageAccount(req, res) {
   } catch (error) {
     console.error('Page account creation error:', error)
     return res.status(500).json({ message: 'Page account creation failed' })
-  } finally {
-    await session.close()
   }
 }
 
@@ -582,8 +461,6 @@ export async function verifyUser(req, res) {
     return res.status(400).json({ message: 'Verification code must be 8 digits' })
   }
 
-  const session = driver.session()
-
   try {
     const pendingRegistrations = getPendingRegistrations()
     const pendingRegistration = pendingRegistrations.get(normalizedEmail)
@@ -601,35 +478,10 @@ export async function verifyUser(req, res) {
       return res.status(400).json({ message: 'Verification code expired' })
     }
 
-    const existingMongoEmail = await lookupUserInMongoSafely(normalizedEmail)
-    const existingMongoUsername = existingMongoEmail ? existingMongoEmail : await lookupUserInMongoSafely(pendingRegistration.username)
+    const existingMongoEmail = await lookupUserInMongo(normalizedEmail)
+    const existingMongoUsername = existingMongoEmail ? existingMongoEmail : await lookupUserInMongo(pendingRegistration.username)
 
     if (existingMongoEmail || existingMongoUsername) {
-      pendingRegistrations.delete(normalizedEmail)
-      return res.status(409).json({ message: 'User already exists' })
-    }
-
-    let existingNeo4j = null
-    try {
-      existingNeo4j = await session.executeRead((tx) =>
-        tx.run(
-          `
-            MATCH (user:User)
-            WHERE user.email = $email OR user.username = $username
-            RETURN user
-            LIMIT 1
-          `,
-          {
-            email: normalizedEmail,
-            username: pendingRegistration.username,
-          }
-        )
-      )
-    } catch (error) {
-      console.warn('Neo4j duplicate check failed during verification; continuing with registration.', error.message)
-    }
-
-    if (existingNeo4j?.records?.length > 0) {
       pendingRegistrations.delete(normalizedEmail)
       return res.status(409).json({ message: 'User already exists' })
     }
@@ -645,7 +497,7 @@ export async function verifyUser(req, res) {
       createdAt: pendingRegistration.createdAt,
     }
 
-    await persistUserToBothDatabases(userData)
+    await persistUserToMongo(userData)
 
     pendingRegistrations.delete(normalizedEmail)
 
@@ -656,8 +508,6 @@ export async function verifyUser(req, res) {
   } catch (e) {
     console.error(e)
     return res.status(500).json({ message: 'Verification failed' })
-  } finally {
-    await session.close()
   }
 }
 
@@ -711,36 +561,8 @@ export async function loginUser(req, res) {
     return res.status(400).json({ message: 'email or username and password are required' })
   }
 
-  let foundUser = null
-  let session = null
-
   try {
-    foundUser = await lookupUserInMongoSafely(identifier)
-
-    if (!foundUser) {
-      session = driver.session()
-
-      try {
-        const result = await session.executeRead((tx) =>
-          tx.run(
-            `
-              MATCH (user:User)
-              WHERE toLower(user.email) = toLower($identifier)
-                 OR toLower(user.username) = toLower($identifier)
-              RETURN user
-              LIMIT 1
-            `,
-            { identifier }
-          )
-        )
-
-        if (result.records.length > 0) {
-          foundUser = getUserProperties(result.records[0].get('user'))
-        }
-      } catch (error) {
-        console.warn('Neo4j login lookup failed, falling back to MongoDB:', error.message)
-      }
-    }
+    const foundUser = await lookupUserInMongo(identifier)
 
     if (!foundUser) {
       return res.status(401).json({ message: 'Invalid credentials' })
@@ -777,9 +599,5 @@ export async function loginUser(req, res) {
   } catch (error) {
     console.error('Login failed:', error.message)
     return res.status(500).json({ message: 'Login failed' })
-  } finally {
-    if (session) {
-      await session.close()
-    }
   }
 }

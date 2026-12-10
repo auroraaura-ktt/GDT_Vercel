@@ -103,6 +103,21 @@
   .post-reactions-count { font-size: 14px; gap: 8px; }
   .post-actions { gap: 4px; }
   .post-engagement { font-size: 13px; }
+
+  .post-card {
+    padding: 14px;
+    border-width: 1px;
+    border-top: 3px solid #F5B62D;
+    border-radius: 18px;
+    box-shadow: 0 7px 20px rgba(17, 38, 76, .06);
+  }
+
+  .post-action-btn {
+    min-height: 42px;
+    gap: 5px;
+    padding: 8px 4px;
+    font-size: 0.78rem;
+  }
 }
 
 /* Desktop tweak: make sure reaction modal overlay appears above everything */

@@ -87,7 +87,7 @@ Before sharing with users, verify:
 - [ ] Can register new user
 - [ ] Receives verification email (check spam folder)
 - [ ] Can enter code and verify
-- [ ] User appears in Neo4j database after verification
+- [ ] User appears in MongoDB after verification
 - [ ] Login works with verified account
 - [ ] Invalid codes are rejected
 - [ ] Can't register same email twice
@@ -115,7 +115,7 @@ Runs 4 tests:
 | "Email not received" | Check spam folder, verify email format |
 | "Cannot verify - code rejected" | Check code is exactly 8 digits, not expired |
 | "Server won't start" | Check `npm install` in root and server folders |
-| "Neo4j connection error" | Set `SKIP_DB=true` in `.env` if testing without DB |
+| "MongoDB connection error" | Check that `MONGODB_URI` is set and MongoDB is reachable |
 
 ## 📚 Documentation
 

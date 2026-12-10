@@ -1,22 +1,9 @@
 import bcrypt from 'bcryptjs'
-import neo4j from 'neo4j-driver'
-import { config as loadEnv } from 'dotenv'
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import mongoose from 'mongoose'
 
-function getUserProperties(node) {
-  return node?.properties ?? node ?? {}
-}
-
-const scriptDirectory = dirname(fileURLToPath(import.meta.url))
-const serverRoot = resolve(scriptDirectory, '..', '..')
-const envPath = existsSync(resolve(serverRoot, '.env'))
-  ? resolve(serverRoot, '.env')
-  : resolve(serverRoot, '.env.example')
-
-loadEnv({ path: envPath })
+import { connectMongoDB, disconnectMongoDB } from '../config/mongodb.js'
+import { getUserFromMongo, persistUserToMongo } from '../utils/userPersistence.js'
 
 const args = process.argv.slice(2)
 
@@ -26,10 +13,11 @@ function readArg(name) {
   return value ? value.slice(prefix.length) : ''
 }
 
-const email = readArg('email') || 'mgkyaw1904@gmail.com'
-const username = readArg('username') || email.split('@')[0]
-const password = readArg('password') || 'Admin123456'
-const role = readArg('role') || 'admin'
+const isGuest = args.includes('--guest')
+const email = isGuest ? 'guest@miit.edu.mm' : readArg('email') || 'mgkyaw1904@gmail.com'
+const username = isGuest ? 'guest' : readArg('username') || email.split('@')[0]
+const password = isGuest ? 'guest' : readArg('password') || 'Admin123456'
+const role = isGuest ? 'user' : readArg('role') || 'admin'
 const count = Number(readArg('count') || '1')
 
 if (!['admin', 'moderator', 'user'].includes(role)) {
@@ -42,59 +30,32 @@ if (!Number.isInteger(count) || count < 1) {
   process.exit(1)
 }
 
-const driver = neo4j.driver(
-  process.env.NEO4J_URI || 'neo4j+s://1bdef416.databases.neo4j.io',
-  neo4j.auth.basic(
-    process.env.NEO4J_USER || '1bdef416',
-    process.env.NEO4J_PASSWORD || 'FncPa8gGXHqc9gfCFIKnyxrOlyFJ1qamH82NyQf7zbc'
-  )
-)
+async function seedUser(seedEmail, seedUsername, seedPassword, seedRole) {
+  const existingUser = await getUserFromMongo(seedEmail)
+  const user = await persistUserToMongo({
+    id: existingUser?.id || randomUUID(),
+    email: seedEmail,
+    username: seedUsername,
+    passwordHash: await bcrypt.hash(seedPassword, 10),
+    role: seedRole,
+    verified: true,
+    createdAt: new Date().toISOString(),
+  })
 
-async function seedUser(session, seedEmail, seedUsername, seedPassword, seedRole) {
-  const passwordHash = await bcrypt.hash(seedPassword, 10)
-  const userId = randomUUID()
-  const createdAt = new Date().toISOString()
-
-  const result = await session.executeWrite((tx) =>
-    tx.run(
-      `
-        MERGE (user:User { email: $email })
-        ON CREATE SET
-          user.id = $id,
-          user.username = $username,
-          user.passwordHash = $passwordHash,
-          user.role = $role,
-          user.createdAt = $createdAt,
-          user.verified = true
-        ON MATCH SET
-          user.username = $username,
-          user.passwordHash = $passwordHash,
-          user.role = $role,
-          user.verified = true
-        RETURN user
-      `,
-      {
-        email: seedEmail,
-        id: userId,
-        username: seedUsername,
-        passwordHash,
-        role: seedRole,
-        createdAt,
-      }
-    )
-  )
-
-  return getUserProperties(result.records[0]?.get('user'))
+  return user
 }
 
 async function main() {
-  const session = driver.session()
-
   try {
+    const connection = await connectMongoDB()
+    if (!connection || mongoose.connection.readyState !== 1) {
+      throw new Error('MongoDB is unavailable; user was not seeded.')
+    }
+
     if (count === 1) {
-      const user = await seedUser(session, email, username, password, role)
-      console.log(`Seeded user ${user?.email || email} as role ${role}`)
-      console.log(`Username: ${user?.username || username}`)
+      const user = await seedUser(email, username, password, role)
+      console.log(`Seeded user ${user.email || email} as role ${role}`)
+      console.log(`Username: ${user.username || username}`)
       console.log(`Password: ${password}`)
       return
     }
@@ -109,10 +70,10 @@ async function main() {
     }
 
     for (const userData of generatedUsers) {
-      await seedUser(session, userData.email, userData.username, 'Sample123!', 'user')
+      await seedUser(userData.email, userData.username, 'Sample123!', 'user')
     }
 
-    console.log(`Seeded ${generatedUsers.length} sample users into Neo4j.`)
+    console.log(`Seeded ${generatedUsers.length} sample users into MongoDB.`)
     console.log('Example emails:')
     generatedUsers.slice(0, 5).forEach((userData) => {
       console.log(`- ${userData.email}`)
@@ -122,10 +83,11 @@ async function main() {
     }
   } catch (error) {
     console.error('Failed to seed user:', error.message)
-    process.exit(1)
+    process.exitCode = 1
   } finally {
-    await session.close()
-    await driver.close()
+    if (mongoose.connection.readyState !== 0) {
+      await disconnectMongoDB()
+    }
   }
 }
 

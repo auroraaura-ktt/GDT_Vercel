@@ -1,78 +1,33 @@
-import { driver } from '../config/neo4j.js'
 import bcrypt from 'bcryptjs'
 import {
   getUserFromMongo,
   deleteUserFromMongo,
-  persistUserToBothDatabases,
+  listNonPageUsersFromMongo,
+  persistUserToMongo,
   setUserSuspensionInMongo,
   setUserVerifiedInMongo,
+  updateUserInMongo,
 } from '../utils/userPersistence.js'
+import { setPageVerified } from '../utils/pagePersistence.js'
 import { storeImage } from '../utils/imageStore.js'
 
-function getUserProperties(node) {
-  return node?.properties ?? node ?? {}
-}
-
 export async function getCurrentUser(req, res) {
-  // Login supports MongoDB-backed accounts when Neo4j is unavailable. Keep the
-  // session refresh path consistent so those users are not logged out directly
-  // after a successful login (notably page-role accounts).
-  try {
-    const mongoUser = await getUserFromMongo(req.user.id)
-
-    if (mongoUser) {
-      return res.json({
-        user: {
-          id: mongoUser.id,
-          username: mongoUser.username,
-          email: mongoUser.email,
-          role: mongoUser.role,
-          createdAt: mongoUser.createdAt,
-          avatarUrl: mongoUser.avatarUrl || '',
-          verified: Boolean(mongoUser.verified),
-        },
-      })
-    }
-  } catch (error) {
-    // Preserve the existing Neo4j lookup as a fallback for installations that
-    // have not yet migrated users to MongoDB.
-    console.warn('MongoDB current-user lookup failed, falling back to Neo4j:', error.message)
+  const user = await getUserFromMongo(req.user.id)
+  if (!user) {
+    return res.status(404).json({ message: 'User not found' })
   }
 
-  const session = driver.session()
-
-  try {
-    const result = await session.executeRead((tx) =>
-      tx.run(
-        `
-          MATCH (user:User { id: $id })
-          RETURN user
-          LIMIT 1
-        `,
-        { id: req.user.id }
-      )
-    )
-
-    if (result.records.length === 0) {
-      return res.status(404).json({ message: 'User not found' })
-    }
-
-    const user = getUserProperties(result.records[0].get('user'))
-
-    return res.json({
-      user: {
-        id: user.id,
-        username: user.username,
-        email: user.email,
-        role: user.role,
-        createdAt: user.createdAt,
-        avatarUrl: user.avatarUrl || '',
-        verified: Boolean(user.verified),
-      },
-    })
-  } finally {
-    await session.close()
-  }
+  return res.json({
+    user: {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      role: user.role,
+      createdAt: user.createdAt,
+      avatarUrl: user.avatarUrl || '',
+      verified: Boolean(user.verified),
+    },
+  })
 }
 
 export async function updateCurrentUser(req, res) {
@@ -83,57 +38,32 @@ export async function updateCurrentUser(req, res) {
     return res.status(400).json({ message: 'username is required' })
   }
 
-  const session = driver.session()
-
-  try {
-    const existing = await session.executeRead((tx) =>
-      tx.run(
-        `
-          MATCH (user:User)
-          WHERE toLower(user.username) = toLower($username)
-            AND user.id <> $id
-          RETURN user
-          LIMIT 1
-        `,
-        { username: trimmedUsername, id: req.user.id }
-      )
-    )
-
-    if (existing.records.length > 0) {
-      return res.status(409).json({ message: 'Username is already taken' })
-    }
-
-    const result = await session.executeWrite((tx) =>
-      tx.run(
-        `
-          MATCH (user:User { id: $id })
-          SET user.username = $username
-          RETURN user
-        `,
-        { id: req.user.id, username: trimmedUsername }
-      )
-    )
-
-    if (result.records.length === 0) {
-      return res.status(404).json({ message: 'User not found' })
-    }
-
-    const user = getUserProperties(result.records[0].get('user'))
-
-    return res.json({
-      message: 'Profile updated successfully',
-      user: {
-        id: user.id,
-        username: user.username,
-        email: user.email,
-        role: user.role,
-        createdAt: user.createdAt,
-        avatarUrl: user.avatarUrl || '',
-      },
-    })
-  } finally {
-    await session.close()
+  const currentUser = await getUserFromMongo(req.user.id)
+  if (!currentUser) {
+    return res.status(404).json({ message: 'User not found' })
   }
+
+  const existingUser = await getUserFromMongo(trimmedUsername)
+  if (existingUser && String(existingUser.id) !== String(currentUser.id)) {
+    return res.status(409).json({ message: 'Username is already taken' })
+  }
+
+  const user = await updateUserInMongo(req.user.id, { username: trimmedUsername })
+  if (!user) {
+    return res.status(404).json({ message: 'User not found' })
+  }
+
+  return res.json({
+    message: 'Profile updated successfully',
+    user: {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      role: user.role,
+      createdAt: user.createdAt,
+      avatarUrl: user.avatarUrl || '',
+    },
+  })
 }
 
 export async function updateCurrentAvatar(req, res) {
@@ -181,7 +111,7 @@ export async function updateCurrentAvatar(req, res) {
       avatarUrl,
     }
 
-    await persistUserToBothDatabases(updatedUserData)
+    await persistUserToMongo(updatedUserData)
 
     return res.json({
       message: 'Profile photo updated successfully',
@@ -214,84 +144,40 @@ export async function updateCurrentPassword(req, res) {
     return res.status(400).json({ message: 'New password must be at least 8 characters long' })
   }
 
-  const session = driver.session()
-
-  try {
-    const result = await session.executeRead((tx) =>
-      tx.run(
-        `
-          MATCH (user:User { id: $id })
-          RETURN user
-          LIMIT 1
-        `,
-        { id: req.user.id }
-      )
-    )
-
-    if (result.records.length === 0) {
-      return res.status(404).json({ message: 'User not found' })
-    }
-
-    const user = getUserProperties(result.records[0].get('user'))
-    const isValidPassword = await bcrypt.compare(currentPassword, user.passwordHash)
-
-    if (!isValidPassword) {
-      return res.status(401).json({ message: 'Current password is incorrect' })
-    }
-
-    const passwordHash = await bcrypt.hash(newPassword, 10)
-
-    await session.executeWrite((tx) =>
-      tx.run(
-        `
-          MATCH (user:User { id: $id })
-          SET user.passwordHash = $passwordHash
-          RETURN user
-        `,
-        { id: req.user.id, passwordHash }
-      )
-    )
-
-    return res.json({ message: 'Password updated successfully' })
-  } finally {
-    await session.close()
+  const user = await getUserFromMongo(req.user.id)
+  if (!user) {
+    return res.status(404).json({ message: 'User not found' })
   }
+
+  const isValidPassword = await bcrypt.compare(currentPassword, user.passwordHash)
+  if (!isValidPassword) {
+    return res.status(401).json({ message: 'Current password is incorrect' })
+  }
+
+  const passwordHash = await bcrypt.hash(newPassword, 10)
+  const updatedUser = await updateUserInMongo(req.user.id, { passwordHash })
+  if (!updatedUser) {
+    return res.status(404).json({ message: 'User not found' })
+  }
+
+  return res.json({ message: 'Password updated successfully' })
 }
 
 export async function listUsers(req, res, deps = {}) {
-  const driverInstance = deps.driver || driver
-  const session = driverInstance.session()
+  const mongoLister = deps.mongoLister || listNonPageUsersFromMongo
+  const users = await mongoLister()
 
-  try {
-    const result = await session.executeRead((tx) =>
-      tx.run(
-        `
-          MATCH (user:User)
-          WHERE user.role IS NULL OR user.role <> 'page'
-          RETURN user
-          ORDER BY user.createdAt DESC
-        `
-      )
-    )
-
-    return res.json({
-      users: result.records.map((record) => {
-        const user = getUserProperties(record.get('user'))
-
-        return {
-          id: user.id,
-          username: user.username,
-          email: user.email,
-          role: user.role,
-          suspended: Boolean(user.suspended),
-          verified: user.verified !== undefined ? Boolean(user.verified) : false,
-          createdAt: user.createdAt,
-        }
-      }),
-    })
-  } finally {
-    await session.close()
-  }
+  return res.json({
+    users: users.map((user) => ({
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      role: user.role,
+      suspended: Boolean(user.suspended),
+      verified: user.verified !== undefined ? Boolean(user.verified) : false,
+      createdAt: user.createdAt,
+    })),
+  })
 }
 
 export async function resetPassword(req, res) {
@@ -301,41 +187,20 @@ export async function resetPassword(req, res) {
     return res.status(400).json({ message: 'userId and newPassword are required' })
   }
 
-  const session = driver.session()
-
-  try {
-    const passwordHash = await bcrypt.hash(newPassword, 10)
-
-    const result = await session.executeWrite((tx) =>
-      tx.run(
-        `
-          MATCH (user:User { id: $id })
-          SET user.passwordHash = $passwordHash
-          RETURN user
-        `,
-        { id: userId, passwordHash }
-      )
-    )
-
-    if (result.records.length === 0) {
-      return res.status(404).json({ message: 'User not found' })
-    }
-
-    const user = getUserProperties(result.records[0].get('user'))
-
-    return res.json({
-      message: 'Password reset successfully',
-      user: {
-        id: user.id,
-        username: user.username,
-        email: user.email,
-      },
-    })
-  } catch {
-    return res.status(500).json({ message: 'Failed to reset password' })
-  } finally {
-    await session.close()
+  const passwordHash = await bcrypt.hash(newPassword, 10)
+  const user = await updateUserInMongo(userId, { passwordHash })
+  if (!user) {
+    return res.status(404).json({ message: 'User not found' })
   }
+
+  return res.json({
+    message: 'Password reset successfully',
+    user: {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+    },
+  })
 }
 
 export async function setUserSuspension(req, res) {
@@ -350,44 +215,22 @@ export async function setUserSuspension(req, res) {
     return res.status(400).json({ message: 'You cannot suspend your own admin account' })
   }
 
-  const session = driver.session()
-  try {
-    const result = await session.executeWrite((tx) =>
-      tx.run(
-        `
-          MATCH (user:User { id: $id })
-          SET user.suspended = $suspended
-          RETURN user
-        `,
-        { id: userId, suspended }
-      )
-    )
-
-    if (result.records.length === 0) {
-      return res.status(404).json({ message: 'User not found' })
-    }
-
-    const updatedUser = getUserProperties(result.records[0].get('user'))
-    try {
-      await setUserSuspensionInMongo(userId, suspended)
-    } catch (error) {
-      console.warn('MongoDB suspension update failed:', error.message)
-    }
-
-    return res.json({
-      message: suspended ? 'User suspended successfully' : 'User restored successfully',
-      user: {
-        id: updatedUser.id,
-        username: updatedUser.username,
-        email: updatedUser.email,
-        role: updatedUser.role,
-        suspended: Boolean(updatedUser.suspended),
-        createdAt: updatedUser.createdAt,
-      },
-    })
-  } finally {
-    await session.close()
+  const updatedUser = await setUserSuspensionInMongo(userId, suspended)
+  if (!updatedUser) {
+    return res.status(404).json({ message: 'User not found' })
   }
+
+  return res.json({
+    message: suspended ? 'User suspended successfully' : 'User restored successfully',
+    user: {
+      id: updatedUser.id,
+      username: updatedUser.username,
+      email: updatedUser.email,
+      role: updatedUser.role,
+      suspended: Boolean(updatedUser.suspended),
+      createdAt: updatedUser.createdAt,
+    },
+  })
 }
 
 export async function setUserVerified(req, res) {
@@ -398,105 +241,44 @@ export async function setUserVerified(req, res) {
     return res.status(400).json({ message: 'verified must be a boolean' })
   }
 
-  const session = driver.session()
-  try {
-    const existing = await session.executeRead((tx) =>
-      tx.run(
-        `
-          MATCH (user:User { id: $id })
-          RETURN user
-          LIMIT 1
-        `,
-        { id: userId }
-      )
-    )
-
-    if (existing.records.length === 0) {
-      return res.status(404).json({ message: 'User not found' })
-    }
-
-    const targetUser = getUserProperties(existing.records[0].get('user'))
-
-    // Blue mark applies to regular users and page accounts, never to admins.
-    if (targetUser.role === 'admin') {
-      return res.status(403).json({ message: 'Admin accounts cannot receive a blue mark' })
-    }
-
-    const result = await session.executeWrite((tx) =>
-      tx.run(
-        `
-          MATCH (user:User { id: $id })
-          SET user.verified = $verified
-          RETURN user
-        `,
-        { id: userId, verified }
-      )
-    )
-
-    if (result.records.length === 0) {
-      return res.status(404).json({ message: 'User not found' })
-    }
-
-    const updatedUser = getUserProperties(result.records[0].get('user'))
-    try {
-      await setUserVerifiedInMongo(userId, verified)
-    } catch (error) {
-      console.warn('MongoDB verified update failed:', error.message)
-    }
-
-    return res.json({
-      message: verified ? 'Blue mark enabled for user' : 'Blue mark disabled for user',
-      user: {
-        id: updatedUser.id,
-        username: updatedUser.username,
-        email: updatedUser.email,
-        role: updatedUser.role,
-        verified: Boolean(updatedUser.verified),
-        suspended: Boolean(updatedUser.suspended),
-        createdAt: updatedUser.createdAt,
-      },
-    })
-  } finally {
-    await session.close()
+  const targetUser = await getUserFromMongo(userId)
+  if (!targetUser) {
+    return res.status(404).json({ message: 'User not found' })
   }
+
+  // Blue mark applies to regular users and page accounts, never to admins.
+  if (targetUser.role === 'admin') {
+    return res.status(403).json({ message: 'Admin accounts cannot receive a blue mark' })
+  }
+
+  const updatedUser = await setUserVerifiedInMongo(userId, verified)
+  if (!updatedUser) {
+    return res.status(404).json({ message: 'User not found' })
+  }
+  if (updatedUser.role === 'page') {
+    await setPageVerified(userId, verified)
+  }
+
+  return res.json({
+    message: verified ? 'Blue mark enabled for user' : 'Blue mark disabled for user',
+    user: {
+      id: updatedUser.id,
+      username: updatedUser.username,
+      email: updatedUser.email,
+      role: updatedUser.role,
+      verified: Boolean(updatedUser.verified),
+      suspended: Boolean(updatedUser.suspended),
+      createdAt: updatedUser.createdAt,
+    },
+  })
 }
 
 export async function deleteUser(req, res, deps = {}) {
-  const driverInstance = deps.driver || driver
   const mongoDeleter = deps.mongoDeleter || deleteUserFromMongo
-  const session = driverInstance.session()
-
-  try {
-    const result = await session.executeWrite((tx) =>
-      tx.run(
-        `
-          MATCH (user:User { id: $id })
-          WITH user
-          DETACH DELETE user
-          RETURN count(*) AS deletedCount
-        `,
-        { id: req.params.id }
-      )
-    )
-
-    const deletedCountValue = result.records[0]?.get('deletedCount')
-    const deletedCount = typeof deletedCountValue?.toNumber === 'function'
-      ? deletedCountValue.toNumber()
-      : Number(deletedCountValue || 0)
-
-    try {
-      const mongoUser = await mongoDeleter(req.params.id)
-
-      if (deletedCount === 0 && !mongoUser) {
-        return res.status(404).json({ message: 'User not found' })
-      }
-    } catch (error) {
-      console.warn('MongoDB user deletion failed:', error.message)
-      return res.status(500).json({ message: 'Failed to delete user from all databases' })
-    }
-
-    return res.json({ message: 'User deleted successfully' })
-  } finally {
-    await session.close()
+  const deletedUser = await mongoDeleter(req.params.id)
+  if (!deletedUser) {
+    return res.status(404).json({ message: 'User not found' })
   }
+
+  return res.json({ message: 'User deleted successfully' })
 }

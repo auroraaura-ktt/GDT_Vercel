@@ -47,7 +47,7 @@ User submits verification code
     ↓
 Validate code matches and not expired
     ↓
-Create user in Neo4j database
+Create user in MongoDB
     ↓
 Return success message
 ```
@@ -104,7 +104,7 @@ Return success message
    - Checks pending registration exists
    - Verifies code matches
    - Checks code hasn't expired (15 minutes)
-   - **Creates user in Neo4j database**
+   - **Creates user in MongoDB**
    - Removes from pending registrations
    - Returns 201 with user data
 5. Frontend redirects to login page
@@ -207,7 +207,7 @@ Expected response (201):
 - Verify verifyUser() checks are not being bypassed
 
 ## Database Schema
-Users are created in Neo4j only after verification with these properties:
+Users are created in MongoDB only after verification with these properties:
 - `id`: UUID (unique identifier)
 - `username`: String (must be unique)
 - `email`: String (must be unique, verified)

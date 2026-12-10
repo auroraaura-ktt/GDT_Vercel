@@ -7,27 +7,31 @@ This template provides a minimal setup to get React working in Vite with HMR and
 The app now has a frontend and backend split:
 
 - `client` layer: the existing React + Vite app in the repository root
-- `server` layer: a new Node.js + Express API with JWT auth, role checks, and Neo4j access
+- `server` layer: a Node.js + Express API with JWT auth, role checks, and MongoDB persistence
 
 ### Server stack
 
-- `POST /api/auth/register` hashes passwords with bcrypt and creates users in Neo4j with `role: user`
+- `POST /api/auth/register` hashes passwords with bcrypt and creates users in MongoDB with `role: user`
 - `POST /api/auth/login` verifies credentials and returns a JWT containing `id` and `role`
 - `GET /api/users/me` requires a valid token
 - `GET /api/users` is restricted to `admin` and `moderator`
 - `DELETE /api/users/:id` is restricted to `admin`
 
+MongoDB is the only active database. The application uses records already
+present in MongoDB; data that existed only in the deleted Neo4j instance is not
+available or recoverable through this cutover.
+
 ### Local development
 
 1. Install frontend dependencies in the repo root with `npm install`.
 2. Install backend dependencies in `server/` with `npm install`.
-3. Copy `server/.env.example` to `server/.env` and set your Neo4j and JWT values. For a local standalone Neo4j instance, keep `NEO4J_URI=bolt://localhost:7687`.
+3. Copy `server/.env.example` to `server/.env` and set your MongoDB and JWT values.
 4. Start both apps from the repo root with `npm run dev`.
 5. If you want separate processes, use `npm run dev:client` and `npm run dev:server`.
 
 ### Promote a user to admin
 
-To bootstrap your first admin account, run this from `server/` after the user exists in Neo4j:
+To bootstrap your first admin account, run this from `server/` after the user exists in MongoDB:
 
 ```bash
 npm run promote-user -- --email=user@example.com --role=admin
@@ -38,6 +42,17 @@ You can also promote by user id:
 ```bash
 npm run promote-user -- --id=123 --role=admin
 ```
+
+### Seed the guest account
+
+After configuring the server's database connection, run:
+
+```bash
+npm run seed-guest
+```
+
+This creates or updates a verified regular user with email `guest@miit.edu.mm`,
+username `guest`, and password `guest`. The password is stored as a bcrypt hash.
 
 Currently, two official plugins are available:
 

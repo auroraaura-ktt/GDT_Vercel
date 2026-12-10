@@ -205,7 +205,7 @@ JWT_SECRET=your_secret   # JWT token secret
 
 ### Server won't start
 1. Make sure no other process is using port 3001
-2. Check Neo4j is running (if not using `SKIP_DB=true`)
+2. Check MongoDB is reachable and `MONGODB_URI` is configured
 3. Verify Node.js is installed: `node --version`
 4. Install dependencies: `npm install` in both root and server folders
 
@@ -311,7 +311,7 @@ Error Response (404):
 ## Performance
 
 - Email sending: ~1-2 seconds (depends on Gmail)
-- Verification: ~100-200ms (depends on Neo4j)
+- Verification: ~100-200ms (depends on MongoDB)
 - Code generation: <1ms
 - Database operations: <100ms
 
@@ -347,7 +347,7 @@ User {
 **Already Present:**
 - `bcryptjs` - Password hashing
 - `jsonwebtoken` - JWT tokens
-- `neo4j-driver` - Database driver
+- `mongoose` - MongoDB object modeling
 - `express` - Web framework
 
 ## Next Steps (Optional Enhancements)

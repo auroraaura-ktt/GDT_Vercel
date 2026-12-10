@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import { deleteUser } from '../src/controllers/userController.js'
 
-test('deleteUser removes the account from Neo4j and MongoDB', async () => {
+test('deleteUser removes the account from MongoDB', async () => {
   let mongoDeletedId = null
   const mockSession = {
     executeWrite: async (fn) => fn({

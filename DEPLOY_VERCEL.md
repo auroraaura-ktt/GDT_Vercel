@@ -38,9 +38,6 @@ The frontend already calls the API relative to the same origin
 ```
 MONGODB_URI          # e.g. mongodb+srv://user:pass@cluster.mongodb.net/MiitVerse?...
 JWT_SECRET           # long random string (REQUIRED)
-NEO4J_URI            # neo4j+s://your-instance.databases.neo4j.io
-NEO4J_USER
-NEO4J_PASSWORD
 SENDGRID_API_KEY
 SENDGRID_FROM_EMAIL
 SENDGRID_FROM_NAME
@@ -56,17 +53,14 @@ Alternative (if you don't use a full `MONGODB_URI`):
 
 ### Choose a nearby Vercel region
 
-Set the Vercel project region close to your users and your databases. Vercel
-cannot make a request fast when the container, MongoDB Atlas cluster, and Neo4j
-instance are on distant continents. A VPN changing the response time is a
+Set the Vercel project region close to your users and database. Vercel
+cannot make a request fast when the container and MongoDB Atlas cluster are on
+distant continents. A VPN changing the response time is a
 strong sign of ISP routing or geographic distance, not something the React
 bundle can fix. Check `/api/health` and a normal authenticated API request from
 both networks to identify which path is slow.
 
-Keep `MONGODB_URI`, `NEO4J_URI`, `NEO4J_USER`, and `NEO4J_PASSWORD` configured
-in Vercel. The application no longer contains fallback Neo4j credentials, and
-the server will skip optional Neo4j startup work when those variables are not
-present instead of waiting on an unknown remote database.
+Keep `MONGODB_URI` configured in Vercel. MongoDB is the backend's only database.
 
 ### Option A — GitHub (recommended)
 1. Commit and push (see **Security note** below), then in Vercel:
@@ -95,7 +89,7 @@ vercel vcr build docker . --push
 
 - `https://<your-project>.vercel.app/api/health` → `{ "status": "ok" }`
 - `https://<your-project>.vercel.app/` → loads the MiitVerse frontend.
-- Register/login flow, email verification (SendGrid), and Neo4j/Mongo reads.
+- Register/login flow, email verification (SendGrid), and MongoDB-backed reads.
 
 ---
 
@@ -106,11 +100,10 @@ vercel vcr build docker . --push
    (`socialStore.js`) and image uploads are written to `server/data/uploads/`.
    Container instances are ephemeral and may scale to zero — anything written to
    the local disk will **not** survive or be shared across instances. Auth users
-   are safely stored in MongoDB/Neo4j; posts ARE also written to Mongo+Neo4j via
-   `persistSocialPost`, but reads still come from the local JSON file.
+   and social posts are stored in MongoDB. The local JSON store remains a
+   secondary compatibility store and must not be relied on for persistence.
 
-   **To make the feed reliable on Vercel**, point reads at MongoDB (or Neo4j)
-   instead of the local JSON file, and store uploaded images in cloud object
+   **To make the feed reliable on Vercel**, store uploaded images in cloud object
    storage (e.g. Vercel Blob / S3) rather than the container disk.
 
 2. **Stateless perception.** Do not rely on any file or in-memory state persisting

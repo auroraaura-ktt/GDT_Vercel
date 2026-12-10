@@ -3358,6 +3358,291 @@ body::-webkit-scrollbar {
   font: inherit;
 }
 
+.mobile-feed-brand {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  .feed-layout {
+    display: block;
+    min-height: 100dvh;
+    padding: max(8px, env(safe-area-inset-top)) 12px calc(88px + env(safe-area-inset-bottom));
+    background: #f5f7fb;
+  }
+
+  .feed-center {
+    width: 100%;
+    max-width: 680px;
+    min-height: 0;
+    height: auto;
+    margin: 0 auto;
+    padding: 0;
+    overflow: visible;
+  }
+
+  .feed-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    margin: 0 -12px 8px;
+    padding: 8px 14px;
+    border-bottom: 1px solid rgba(15, 40, 82, 0.08);
+    border-radius: 0;
+    background: rgba(245, 247, 251, 0.92);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+
+  .mobile-feed-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: #0b214c;
+    font-size: 1rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .mobile-feed-brand img {
+    width: 32px;
+    height: 32px;
+    object-fit: contain;
+  }
+
+  .feed-topbar-spacer {
+    flex: 1;
+  }
+
+  .menu-btn {
+    display: grid;
+    width: 42px;
+    height: 42px;
+    place-items: center;
+    margin: 0;
+    padding: 0;
+    border: 1px solid rgba(15, 40, 82, 0.1);
+    border-radius: 13px;
+    background: #fff;
+    color: #0b214c;
+    font-size: 19px;
+  }
+
+  .feed-welcome {
+    margin: 0 0 12px;
+    padding: 10px 4px 4px;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .feed-welcome h2 {
+    margin: 0;
+    color: #0b214c;
+    font-size: clamp(1.15rem, 5vw, 1.45rem);
+    line-height: 1.3;
+  }
+
+  .create-post {
+    margin-bottom: 16px;
+    padding: 14px;
+    border: 1px solid rgba(15, 40, 82, 0.08);
+    border-radius: 18px;
+    background: #fff;
+    box-shadow: 0 8px 22px rgba(17, 38, 76, 0.06);
+  }
+
+  .create-post-top {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .profile-avatar-small {
+    flex: 0 0 40px;
+    width: 40px;
+    height: 40px;
+  }
+
+  .create-post-top textarea {
+    min-height: 72px;
+    padding: 10px 0;
+    font-size: 0.95rem;
+  }
+
+  .create-post-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .create-post-actions > label,
+  .create-post-actions > button {
+    display: flex;
+    width: auto !important;
+    min-width: 0;
+    min-height: 42px;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 8px 10px;
+    border: 1px solid rgba(15, 40, 82, 0.1);
+    border-radius: 12px;
+    background: #f7f9fc;
+    color: #344563;
+    font-size: 0.82rem;
+    text-align: center;
+  }
+
+  .create-post-actions > button[type="submit"] {
+    border-color: #0b214c;
+    background: #0b214c;
+    color: #fff;
+  }
+
+  .tabs {
+    display: flex;
+    height: 56px;
+    justify-content: stretch;
+    gap: 4px;
+    margin: 0 0 12px;
+    padding: 4px;
+    border: 1px solid rgba(15, 40, 82, 0.08);
+    border-radius: 15px;
+    background: #fff;
+  }
+
+  .tab {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 46px;
+    border-radius: 11px;
+    font-size: 0.8rem;
+  }
+
+  .tab.active {
+    background: #f2f5fb;
+  }
+
+  .tab.active::after {
+    right: 18%;
+    bottom: 0;
+    left: 18%;
+    width: auto;
+    height: 2px;
+  }
+
+  .feed-search-shell {
+    gap: 10px;
+    margin-bottom: 14px;
+    padding: 12px;
+    border: 1px solid rgba(15, 40, 82, 0.08);
+    border-radius: 17px;
+    background: #fff;
+    box-shadow: 0 6px 18px rgba(17, 38, 76, 0.04);
+  }
+
+  .feed-search-box {
+    min-height: 44px;
+    gap: 8px;
+    padding: 9px 12px;
+    border-radius: 13px;
+    background: #f7f9fc;
+    box-shadow: none;
+  }
+
+  .feed-search-box input {
+    min-width: 0;
+    font-size: 0.88rem;
+  }
+
+  .feed-filter-row {
+    align-items: center;
+    gap: 9px;
+  }
+
+  .feed-filter-group,
+  .feed-date-range {
+    width: 100%;
+    flex-wrap: nowrap;
+    gap: 7px;
+    overflow-x: auto;
+    padding: 1px 0 3px;
+    scrollbar-width: none;
+  }
+
+  .feed-filter-group::-webkit-scrollbar,
+  .feed-date-range::-webkit-scrollbar {
+    display: none;
+  }
+
+  .feed-filter-btn,
+  .feed-date-btn {
+    flex: 0 0 auto;
+    min-height: 36px;
+    padding: 8px 12px;
+    font-size: 0.74rem;
+    white-space: nowrap;
+  }
+
+  .feed-custom-range {
+    gap: 8px;
+    padding: 10px;
+  }
+
+  .feed-custom-range label {
+    font-size: 0.75rem;
+  }
+
+  .feed-custom-range input {
+    width: 62%;
+    min-width: 0;
+    padding: 8px;
+  }
+
+  .feed-layout.dark {
+    background: #101827;
+  }
+
+  .feed-layout.dark .feed-topbar {
+    border-bottom-color: rgba(255, 255, 255, 0.08);
+    background: rgba(16, 24, 39, 0.92);
+  }
+
+  .feed-layout.dark .mobile-feed-brand,
+  .feed-layout.dark .feed-welcome h2 {
+    color: #f7f9fc;
+  }
+
+  .feed-layout.dark .menu-btn {
+    border-color: rgba(255, 255, 255, 0.12);
+    background: #1b2638;
+    color: #f7f9fc;
+  }
+
+  .feed-layout.dark .create-post,
+  .feed-layout.dark .tabs,
+  .feed-layout.dark .feed-search-shell {
+    border-color: rgba(255, 255, 255, 0.1);
+    background: #1b2638;
+  }
+
+  .feed-layout.dark .create-post-actions > label,
+  .feed-layout.dark .create-post-actions > button:not([type="submit"]),
+  .feed-layout.dark .feed-search-box {
+    border-color: rgba(255, 255, 255, 0.1);
+    background: #253147;
+    color: #e8edf7;
+  }
+
+  .feed-layout.dark .tab.active {
+    background: #253147;
+  }
+}
+
 @media (max-width: 900px) {
   .tabs {
     gap: 70px;
@@ -3402,5 +3687,35 @@ body::-webkit-scrollbar {
 
   .feed-custom-range label {
     justify-content: space-between;
+  }
+}
+
+@media (max-width: 600px) {
+  .tabs {
+    gap: 4px;
+    margin-bottom: 12px;
+  }
+
+  .tab {
+    height: 46px;
+  }
+
+  .feed-search-box {
+    padding: 9px 12px;
+  }
+
+  .feed-filter-row {
+    align-items: center;
+  }
+
+  .feed-filter-group,
+  .feed-date-range {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .feed-filter-btn,
+  .feed-date-btn {
+    flex: 0 0 auto;
   }
 }

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import mongoose from 'mongoose'
 
 import { connectMongoDB } from '../config/mongodb.js'
-import { persistUserToBothDatabases } from '../utils/userPersistence.js'
+import { getUserFromMongo, persistUserToMongo } from '../utils/userPersistence.js'
 
 const accounts = [
   { username: 'alice', email: 'alice@miit.edu.mm', password: 'alice' },
@@ -13,12 +13,16 @@ const accounts = [
 ]
 
 async function main() {
-  await connectMongoDB()
+  const connection = await connectMongoDB()
+  if (!connection) {
+    throw new Error('MongoDB is unavailable; users were not seeded.')
+  }
 
   for (const account of accounts) {
+    const existingUser = await getUserFromMongo(account.email)
     const passwordHash = await bcrypt.hash(account.password, 10)
     const data = {
-      id: randomUUID(),
+      id: existingUser?.id || randomUUID(),
       username: account.username,
       email: account.email.toLowerCase(),
       passwordHash,
@@ -28,8 +32,8 @@ async function main() {
       suspended: false,
     }
 
-    const result = await persistUserToBothDatabases(data)
-    console.log(`${account.email} -> regular user seeded (mongo: ${result.mongoSaved}, neo4j: ${result.neo4jSaved})`)
+    await persistUserToMongo(data)
+    console.log(`${account.email} -> regular user seeded in MongoDB`)
   }
 
   const count = await mongoose.connection.db.collection('users').countDocuments({ role: 'user' })

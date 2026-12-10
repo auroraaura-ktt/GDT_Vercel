@@ -18,7 +18,7 @@ import {
   applyUserPostWeightedShuffle,
 } from '../utils/socialStore.js';
 import { listPageRecords } from '../utils/pagePersistence.js';
-import { deleteSocialPostFromDatabases, listSocialPostsFromMongo, persistSocialPost } from '../utils/socialPersistence.js';
+import { deleteSocialPostFromMongo, listSocialPostsFromMongo, persistSocialPost } from '../utils/socialPersistence.js';
 import { getUserFromMongo, listVerifiedUserIds } from '../utils/userPersistence.js';
 import { createReport, deleteReportById, listReports, updateReportById } from '../utils/reportStore.js';
 import { storeImage, getStoredFile, inferContentType } from '../utils/imageStore.js';
@@ -441,10 +441,9 @@ router.post('/posts', authMiddleware, upload.fields([
 
     return res.status(201).json({ post: { ...post, isVerified: authorVerified }, persistence });
   } catch (error) {
-    // Keep Neo4j mandatory: do not report success if the graph write failed.
-    console.error('Neo4j post persistence failed:', error.message);
+    console.error('MongoDB post persistence failed:', error.message);
     deleteSocialPostById(post.id);
-    res.status(503).json({ message: 'Post could not be saved to Neo4j. Please try again.' });
+    res.status(503).json({ message: 'Post could not be saved. Please try again.' });
   }
 });
 
@@ -650,7 +649,7 @@ router.delete('/posts/:id', authMiddleware, async (req, res, next) => {
     const post = await findOwnedPost(req, req.params.id)
     if (!post) return res.status(403).json({ message: 'You can only delete your own posts.' })
 
-    await deleteSocialPostFromDatabases(post.id)
+    await deleteSocialPostFromMongo(post.id)
     deleteSocialPostById(post.id)
     return res.json({ message: 'Deleted', id: post.id })
   } catch (error) {
@@ -721,7 +720,7 @@ router.delete('/posts/:id', authMiddleware, requireRole('admin'), async (req, re
   const exists = (await listSocialPostsFromMongo({ includeSuspended: true })).some((post) => String(post?.id) === String(id))
   if (!exists) return res.status(404).json({ message: 'Post not found' })
   try {
-    await deleteSocialPostFromDatabases(id)
+    await deleteSocialPostFromMongo(id)
     deleteSocialPostById(id)
     return res.json({ message: 'Deleted' })
   } catch (error) {

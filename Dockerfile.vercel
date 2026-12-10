@@ -6,7 +6,7 @@
 # built React frontend (server/public) and the /api routes.
 #
 # The container must listen on $PORT (injected by Vercel) and
-# bind 0.0.0.0. Secrets (MongoDB / Neo4j / SendGrid / JWT) are
+# bind 0.0.0.0. Secrets (MongoDB / SendGrid / JWT) are
 # injected at runtime from Vercel Environment Variables — they
 # must NOT be baked into the image.
 # ─────────────────────────────────────────────────────────────

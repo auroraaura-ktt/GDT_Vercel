@@ -213,7 +213,7 @@ curl -X POST http://localhost:3001/api/auth/verify \
 ✓ Startup: "Email service verified and ready"
 ✓ Registration: User receives email within 2 seconds
 ✓ Verification: Code validation works correctly
-✓ Database: User created in Neo4j after verification
+✓ Database: User created in MongoDB after verification
 ✓ Error Handling: Clear messages on failures
 ```
 
@@ -255,7 +255,7 @@ curl -X POST http://localhost:3001/api/auth/verify \
 **Solutions:**
 1. Port 3001 in use: `netstat -ano | findstr :3001`
 2. Dependencies not installed: `npm install` in server folder
-3. Neo4j not running: Set `SKIP_DB=true` in `.env`
+3. MongoDB connection error: Check the configured `MONGODB_URI` and network access
 
 ### Issue: Email not sending
 **Solutions:**

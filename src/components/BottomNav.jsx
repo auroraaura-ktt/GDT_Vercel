@@ -1,15 +1,31 @@
+import { Link, useNavigate } from "react-router-dom";
+import { FaCommentDots, FaSignOutAlt, FaUser } from "react-icons/fa";
+import { useAuth } from "../context/useAuth";
 import "./BottomNav.css";
 
 export default function BottomNav() {
+  const { logout } = useAuth();
+  const navigate = useNavigate();
+
+  function handleLogout() {
+    logout();
+    navigate("/login");
+  }
+
   return (
-    <div className="bottom-nav">
-
-      <div className="nav-item">🏠</div>
-      <div className="nav-item">🔍</div>
-      <div className="nav-item">➕</div>
-      <div className="nav-item">💬</div>
-      <div className="nav-item">👤</div>
-
-    </div>
+    <nav className="bottom-nav" aria-label="Mobile account navigation">
+      <Link className="nav-item" to="/profile" aria-label="View profile">
+        <FaUser aria-hidden="true" />
+        <span>Profile</span>
+      </Link>
+      <Link className="nav-item" to="/feedback" aria-label="Send feedback">
+        <FaCommentDots aria-hidden="true" />
+        <span>Feedback</span>
+      </Link>
+      <button className="nav-item" type="button" onClick={handleLogout}>
+        <FaSignOutAlt aria-hidden="true" />
+        <span>Logout</span>
+      </button>
+    </nav>
   );
 }

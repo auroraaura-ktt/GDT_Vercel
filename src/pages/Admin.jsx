@@ -304,9 +304,7 @@ export default function Admin() {
 
       setTestPostMessage({
         type: 'success',
-        text: data.persistence?.mongoSaved
-          ? 'Post saved to Neo4j and MongoDB.'
-          : 'Post saved to Neo4j. MongoDB is currently unavailable.',
+        text: data.persistence?.mongoSaved ? 'Post saved to MongoDB.' : 'Post saved.',
       })
       setTestPostData({ author: '', content: '', image: '' })
       await loadAllPosts()

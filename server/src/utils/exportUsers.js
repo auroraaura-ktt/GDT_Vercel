@@ -1,54 +1,39 @@
 import fs from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import mongoose from 'mongoose'
 
-import { driver } from '../config/neo4j.js'
-
-function getUserProperties(node) {
-  return node?.properties ?? node ?? {}
-}
+import { connectMongoDB, disconnectMongoDB } from '../config/mongodb.js'
+import { listUsersFromMongo } from './userPersistence.js'
 
 const scriptDirectory = dirname(fileURLToPath(import.meta.url))
 const serverRoot = resolve(scriptDirectory, '..', '..')
 const outputPath = resolve(serverRoot, 'users.json')
 
 export async function updateUsersJson() {
-  console.log('[updateUsersJson] Starting...')
-  const session = driver.session()
+  let connected = false
 
   try {
-    console.log('[updateUsersJson] Querying database...')
-    const result = await session.executeRead((tx) =>
-      tx.run(
-        `
-          MATCH (user:User)
-          RETURN user
-          ORDER BY user.createdAt DESC
-        `
-      )
-    )
+    const connection = await connectMongoDB()
+    connected = Boolean(connection && mongoose.connection.readyState === 1)
+    if (!connected) {
+      throw new Error('MongoDB is unavailable; users.json was not updated.')
+    }
 
-    console.log(`[updateUsersJson] Found ${result.records.length} users`)
-    
-    const users = result.records.map((record) => {
-      const user = getUserProperties(record.get('user'))
+    const records = await listUsersFromMongo()
+    const users = records.map((user) => ({
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      role: user.role,
+      createdAt: user.createdAt,
+    }))
 
-      return {
-        id: user.id,
-        username: user.username,
-        email: user.email,
-        role: user.role,
-        createdAt: user.createdAt,
-      }
-    })
-
-    console.log(`[updateUsersJson] Writing to ${outputPath}`)
     await fs.writeFile(outputPath, JSON.stringify({ users }, null, 2), 'utf8')
-    console.log(`[updateUsersJson] ✓ Updated users.json with ${users.length} users`)
-  } catch (error) {
-    console.error('[updateUsersJson] ✗ Failed to update users.json:', error)
+    console.log(`[updateUsersJson] Updated users.json with ${users.length} MongoDB users`)
   } finally {
-    await session.close()
-    console.log('[updateUsersJson] Session closed')
+    if (connected) {
+      await disconnectMongoDB()
+    }
   }
 }

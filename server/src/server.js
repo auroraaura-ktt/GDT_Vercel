@@ -1,42 +1,17 @@
 import 'dotenv/config';
 
 import app from './app.js';
-import { closeNeo4j } from './config/neo4j.js';
 import { connectMongoDB, disconnectMongoDB } from './config/mongodb.js';
-import { ensureUserConstraints } from './config/neo4jInit.js';
-import { env, hasNeo4jConfig } from './config/env.js';
+import { env } from './config/env.js';
 import { verifyEmailConnection } from './utils/emailService.js';
-import { flushPendingNeo4jWrites } from './utils/userPersistence.js';
 
 let server;
-let neo4jRetryTimer;
-
-async function retryQueuedNeo4jWrites() {
-  try {
-    const flushed = await flushPendingNeo4jWrites();
-    if (flushed > 0) {
-      console.log(`✓ Flushed ${flushed} queued Neo4j write(s)`);
-    }
-  } catch (error) {
-    console.warn('⚠ Failed to flush queued Neo4j writes:', error.message);
-  }
-}
 
 async function shutdown(signal) {
   console.log(`\nReceived ${signal}. Shutting down gracefully...`);
-  if (neo4jRetryTimer) {
-    clearInterval(neo4jRetryTimer);
-    neo4jRetryTimer = null;
-  }
   if (server) {
     await new Promise((resolve) => server.close(resolve));
     console.log('HTTP server closed');
-  }
-  try {
-    await closeNeo4j();
-    console.log('Neo4j connection closed');
-  } catch (err) {
-    console.error('Error closing Neo4j:', err.message);
   }
   try {
     await disconnectMongoDB();
@@ -61,23 +36,7 @@ async function start() {
     });
   } catch (error) {
     console.error('Failed to start server:', error.message);
-    try {
-      await closeNeo4j();
-    } finally {
-      process.exit(1);
-    }
-  }
-
-  if (neo4jRetryTimer) {
-    clearInterval(neo4jRetryTimer);
-  }
-
-  // Vercel containers are request-driven. A permanent timer keeps a scaled-down
-  // instance alive and creates repeated remote connection attempts.
-  if (!process.env.VERCEL && hasNeo4jConfig) {
-    neo4jRetryTimer = setInterval(() => {
-      retryQueuedNeo4jWrites();
-    }, 15000);
+    process.exit(1);
   }
 
   process.on('SIGINT', shutdown);
@@ -105,16 +64,6 @@ async function runStartupTasks() {
     console.warn('⚠ MongoDB connection failed:', err.message);
   }
 
-  try {
-    if (!env.skipDb && hasNeo4jConfig) {
-      await ensureUserConstraints();
-    } else {
-      console.log('Neo4j is not configured or SKIP_DB=true — skipping initialization');
-    }
-  } catch (error) {
-    console.warn('⚠ Neo4j initialization failed; continuing with MongoDB-only mode:', error.message);
-  }
-
   // Verify email service is working
   console.log('Verifying email service...');
   const emailConnected = await verifyEmailConnection();
@@ -124,7 +73,6 @@ async function runStartupTasks() {
     console.warn('⚠ Email service may have issues - verification failed');
   }
 
-  await retryQueuedNeo4jWrites();
 }
 
 start();

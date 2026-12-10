@@ -1,7 +1,5 @@
 import mongoose from 'mongoose'
-import neo4j from 'neo4j-driver'
 
-import { env } from '../config/env.js'
 import { resolveMongoUri } from '../config/mongodb.js'
 
 const suspiciousPatterns = [
@@ -34,38 +32,6 @@ async function main() {
   }
 
   console.log('Mongo deleted test/demo posts:', deleteIds.length)
-
-  const driver = neo4j.driver(
-    env.neo4jUri,
-    neo4j.auth.basic(env.neo4jUser, env.neo4jPassword),
-    {
-      connectionTimeout: 5000,
-      connectionAcquisitionTimeout: 5000,
-      maxTransactionRetryTime: 5000,
-    }
-  )
-
-  const session = driver.session()
-  try {
-    const result = await session.run(
-      `
-        MATCH (p:Post)
-        WHERE toLower(coalesce(p.content, '')) CONTAINS 'test'
-           OR toLower(coalesce(p.content, '')) CONTAINS 'sample'
-           OR toLower(coalesce(p.content, '')) CONTAINS 'page post from admin verification'
-           OR toLower(coalesce(p.username, '')) CONTAINS 'demo'
-           OR toLower(coalesce(p.username, '')) CONTAINS 'faculty of computer science'
-        DETACH DELETE p
-        RETURN count(p) AS removed
-      `
-    )
-
-    const removed = result.records[0]?.get('removed')
-    console.log('Neo4j deleted test/demo posts:', Number(removed ?? 0))
-  } finally {
-    await session.close()
-    await driver.close()
-  }
 
   const remainingPosts = await postsCollection.countDocuments()
   console.log('Mongo remaining posts:', remainingPosts)

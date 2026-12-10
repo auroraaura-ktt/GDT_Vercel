@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "promote-user": "npm --prefix server run promote-user --",
     "seed-user": "npm --prefix server run seed-user --",
+    "seed-guest": "npm --prefix server run seed-guest",
     "seed-sample-users": "npm --prefix server run seed-sample-users --"
   },
   "dependencies": {

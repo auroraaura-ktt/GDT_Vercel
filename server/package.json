@@ -7,6 +7,7 @@
     "start": "node src/server.js",
     "promote-user": "node src/scripts/promoteUser.js",
     "seed-user": "node src/scripts/seedUser.js",
+    "seed-guest": "node src/scripts/seedUser.js --guest",
     "seed-admin-users": "node src/scripts/seedAdminUsers.js",
     "seed-sample-users": "node src/scripts/seedUser.js --count=120",
     "export-users": "node src/scripts/exportUsersJson.js",
@@ -22,7 +23,6 @@
     "mongodb": "^7.5.0",
     "mongoose": "^9.9.0",
     "multer": "^2.2.0",
-    "neo4j-driver": "^6.0.0",
     "nodemailer": "^7.0.13"
   },
   "devDependencies": {

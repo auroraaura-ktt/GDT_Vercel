@@ -3,32 +3,22 @@ import assert from 'node:assert/strict'
 
 import { listUsers } from '../src/controllers/userController.js'
 
-const mockSession = {
-  executeRead: async (fn) => {
-    const result = await fn({
-      run: async () => ({
-        records: [
-          { get: () => ({ properties: { id: '1', username: 'alice', email: 'alice@miit.edu.mm', role: 'user', createdAt: '2026-08-08T00:00:00Z' } }) },
-        ],
-      })
-    })
-    return result
-  },
-  close: async () => {},
-}
-
-const mockDriver = {
-  session: () => mockSession,
-}
-
-test('listUsers returns only non-page accounts', async () => {
+test('listUsers returns the MongoDB non-page accounts', async () => {
   const req = {}
   let jsonResponse = null
   const res = {
     json: (value) => { jsonResponse = value; return value },
   }
 
-  await listUsers(req, res, { driver: mockDriver })
+  await listUsers(req, res, {
+    mongoLister: async () => [{
+      id: '1',
+      username: 'alice',
+      email: 'alice@miit.edu.mm',
+      role: 'user',
+      createdAt: '2026-08-08T00:00:00Z',
+    }],
+  })
 
   assert.ok(jsonResponse)
   assert.equal(Array.isArray(jsonResponse.users), true)

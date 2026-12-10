@@ -134,7 +134,7 @@ const user = await createUserInDatabase()
 ### Already Present
 - `bcryptjs` - Password hashing
 - `jsonwebtoken` - JWT tokens
-- `neo4j-driver` - Database
+- MongoDB/Mongoose - Database persistence
 - `express` - Web framework
 - `cors` - Cross-origin support
 

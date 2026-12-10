@@ -1,20 +1,7 @@
-import neo4j from 'neo4j-driver'
-import { config as loadEnv } from 'dotenv'
-import { existsSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import mongoose from 'mongoose'
 
-function getUserProperties(node) {
-  return node?.properties ?? node ?? {}
-}
-
-const scriptDirectory = dirname(fileURLToPath(import.meta.url))
-const serverRoot = resolve(scriptDirectory, '..', '..')
-const envPath = existsSync(resolve(serverRoot, '.env'))
-  ? resolve(serverRoot, '.env')
-  : resolve(serverRoot, '.env.example')
-
-loadEnv({ path: envPath })
+import { connectMongoDB, disconnectMongoDB } from '../config/mongodb.js'
+import { getUserFromMongo, updateUserInMongo } from '../utils/userPersistence.js'
 
 const args = process.argv.slice(2)
 
@@ -39,52 +26,31 @@ if (!['admin', 'moderator', 'user'].includes(role)) {
   process.exit(1)
 }
 
-const driver = neo4j.driver(
-  process.env.NEO4J_URI || 'neo4j://localhost:7687',
-  neo4j.auth.basic(
-    process.env.NEO4J_USER || 'neo4j',
-    process.env.NEO4J_PASSWORD || 'password'
-  )
-)
-
 async function main() {
-  const session = driver.session()
-
   try {
-    const query = email
-      ? `MATCH (user:User { email: $value }) RETURN user LIMIT 1`
-      : `MATCH (user:User { id: $value }) RETURN user LIMIT 1`
-
-    const result = await session.executeRead((tx) =>
-      tx.run(query, { value: email || id })
-    )
-
-    if (result.records.length === 0) {
-      console.error('No matching user found.')
-      process.exit(1)
+    const connection = await connectMongoDB()
+    if (!connection || mongoose.connection.readyState !== 1) {
+      throw new Error('MongoDB is unavailable; user role was not changed.')
     }
 
-    const user = getUserProperties(result.records[0].get('user'))
+    const user = await getUserFromMongo(email || id)
+    if (!user) {
+      throw new Error('No matching user found.')
+    }
 
-    await session.executeWrite((tx) =>
-      tx.run(
-        `
-          MATCH (user:User)
-          WHERE user.email = $value OR user.id = $value
-          SET user.role = $role
-          RETURN user
-        `,
-        { value: email || id, role }
-      )
-    )
+    const updatedUser = await updateUserInMongo(user.id, { role })
+    if (!updatedUser) {
+      throw new Error('User role could not be updated.')
+    }
 
-    console.log(`Updated ${user.email} (${user.id}) to role: ${role}`)
+    console.log(`Updated ${updatedUser.email} (${updatedUser.id}) to role: ${role}`)
   } catch (error) {
     console.error('Failed to update user role:', error.message)
-    process.exit(1)
+    process.exitCode = 1
   } finally {
-    await session.close()
-    await driver.close()
+    if (mongoose.connection.readyState !== 0) {
+      await disconnectMongoDB()
+    }
   }
 }
 
