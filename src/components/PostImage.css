@@ -1,0 +1,94 @@
+.post-image-shell {
+  position: relative;
+  display: grid;
+  width: 100%;
+  min-height: 150px;
+  overflow: hidden;
+  place-items: center;
+  background: #eef2f8;
+}
+
+.post-image-shell > img {
+  position: relative;
+  z-index: 1;
+  transition: opacity 180ms ease;
+}
+
+.post-image-loading,
+.post-image-error {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  color: #64748b;
+  background: linear-gradient(135deg, #f3f6fb, #e8eef7);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.post-image-loading::before {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, .65) 50%, transparent 80%);
+  transform: translateX(-100%);
+  animation: post-image-shimmer 1.5s ease-in-out infinite;
+}
+
+.post-image-loading-message {
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.post-image-error svg {
+  width: 28px;
+  height: 28px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.post-image-error button {
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  padding: 6px 12px;
+  color: #34445d;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.post-image-error button:hover {
+  background: #f8fafc;
+}
+
+.feed-layout.dark .post-image-loading,
+.feed-layout.dark .post-image-error {
+  color: #cbd5e1;
+  background: linear-gradient(135deg, #172b4d, #10213e);
+}
+
+.feed-layout.dark .post-image-error button {
+  border-color: #3a5278;
+  color: #e2e8f0;
+  background: #1d355d;
+}
+
+@keyframes post-image-shimmer {
+  to { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .post-image-loading::before,
+  .post-image-shell > img {
+    animation: none;
+    transition: none;
+  }
+}

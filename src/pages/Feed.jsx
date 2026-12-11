@@ -19,6 +19,7 @@ export default function Feed() {
   const [following, setFollowing] = useState([])
   const [isLoading, setIsLoading] = useState(true)
   const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const [isRefreshing, setIsRefreshing] = useState(false)
   const [hasMorePosts, setHasMorePosts] = useState(true)
   const [feedError, setFeedError] = useState("")
   const [activeFeed, setActiveFeed] = useState("current")
@@ -42,6 +43,7 @@ export default function Feed() {
 
     feedRequestRef.current = true
     if (reset) setIsLoading(true)
+    else if (refresh) setIsRefreshing(true)
     else setIsLoadingMore(true)
     setFeedError("")
 
@@ -120,6 +122,7 @@ export default function Feed() {
       feedRequestRef.current = false
       loadingMoreRef.current = false
       setIsLoadingMore(false)
+      setIsRefreshing(false)
     }
   }, [ready, user?.id])
 
@@ -180,6 +183,9 @@ export default function Feed() {
     })
 
     if (!shouldUseServerPersistence) {
+      if (newPost.imageFile || (Array.isArray(newPost.imageFiles) && newPost.imageFiles.length > 0)) {
+        throw new Error('Sign in to publish photos, videos, and attachments.')
+      }
       setPosts((currentPosts) => {
         const nextPosts = [stripImageFile(newPost), ...currentPosts]
         localStorage.setItem("feed-posts", JSON.stringify(nextPosts))
@@ -234,11 +240,7 @@ export default function Feed() {
       setPosts((currentPosts) => [post, ...currentPosts])
     } catch (error) {
       console.error('Failed to save post:', error)
-      setPosts((currentPosts) => {
-        const nextPosts = [stripImageFile(newPost), ...currentPosts]
-        localStorage.setItem("feed-posts", JSON.stringify(nextPosts))
-        return nextPosts
-      })
+      throw error
     }
   }
 
@@ -388,9 +390,29 @@ export default function Feed() {
     return () => observer.disconnect()
   }, [loadFeedData, visiblePosts.length])
 
+  const handleHomeClick = useCallback(async () => {
+    setActiveFeed('current')
+    setSearchTerm('')
+    setSearchScope('all')
+    setDateRange('all')
+    setCustomStartDate('')
+    setCustomEndDate('')
+    setSidebarOpen(false)
+
+    await loadFeedData({ reset: true })
+    window.requestAnimationFrame(() => {
+      const firstPost = document.querySelector('.feed-center .post-list .post-card')
+      if (firstPost) {
+        firstPost.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      } else {
+        document.querySelector('.feed-center')?.scrollTo({ top: 0, behavior: 'smooth' })
+      }
+    })
+  }, [loadFeedData])
+
   return (
     <div className={`feed-layout ${darkMode ? "dark" : ""}`}>
-      <LeftSidebar sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen} />
+      <LeftSidebar sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen} onHome={handleHomeClick} />
 
       {sidebarOpen && <div className="overlay" onClick={() => setSidebarOpen(false)} />}
 
@@ -531,13 +553,18 @@ export default function Feed() {
 
         <PostList
           posts={filteredFeedPosts}
-          isLoading={isLoading}
+          isLoading={isLoading || isRefreshing}
           onPostUpdated={handlePostUpdated}
           onPostDeleted={handlePostDeleted}
         />
         {feedError && <div className="feed-load-error" role="alert">{feedError}<button type="button" onClick={() => loadFeedData({ reset: !feedError.includes("more") })}>Retry</button></div>}
         <div ref={loadMoreRef} className="feed-load-status" aria-live="polite">
-          {isLoadingMore && <span className="feed-loader" aria-label="Loading more posts" />}
+          {isLoadingMore && (
+            <div className="feed-more-loading" role="status">
+              <span className="feed-loader" aria-hidden="true" />
+              <span>Loading more posts</span>
+            </div>
+          )}
           {!isLoading && !isLoadingMore && !hasMorePosts && feedPosts.length > 0 && <span>You've reached the end of your feed.</span>}
         </div>
       </main>
@@ -549,7 +576,7 @@ export default function Feed() {
         setDarkMode={setDarkMode}
         onRefresh={() => loadFeedData({ scrollToTop: true })}
       />
-      <BottomNav />
+      <BottomNav onHome={handleHomeClick} />
     </div>
   );
 }

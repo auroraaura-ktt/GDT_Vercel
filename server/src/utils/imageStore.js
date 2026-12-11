@@ -8,7 +8,7 @@ import { connectMongoDB } from '../config/mongodb.js'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const localUploadDir = resolve(__dirname, '..', '..', 'data', 'uploads')
 
-const MAX_MONGO_IMAGE_SIZE = 15 * 1024 * 1024 // 15 MB — stays under MongoDB's 16 MB doc limit
+const MAX_MONGO_FILE_SIZE = 15 * 1024 * 1024 // 15 MB — stays under MongoDB's 16 MB doc limit
 const isVercelRuntime = Boolean(process.env.VERCEL)
 
 const imageSchema = new mongoose.Schema(
@@ -90,13 +90,15 @@ function sanitizeFileName(fileName) {
 }
 
 export function inferContentType(fileName) {
-  const ext = fileName.match(/\.(png|jpe?g|gif|webp|svg)$/i)?.[1]
+  const ext = fileName.match(/\.(png|jpe?g|gif|webp|svg|mp4|webm)$/i)?.[1]
   if (!ext) return 'application/octet-stream'
+  if (ext.toLowerCase() === 'mp4') return 'video/mp4'
+  if (ext.toLowerCase() === 'webm') return 'video/webm'
   return `image/${ext.toLowerCase().replace('jpg', 'jpeg')}`
 }
 
 /**
- * Persist an image buffer.
+ * Persist a social-media file buffer.
  *
  * On Vercel (and any environment with MongoDB) the binary is stored inside the
  * SocialImage collection so it survives container restarts and is shared
@@ -111,9 +113,9 @@ export async function storeImage(buffer, fileName, contentType = 'application/oc
 
   // Prefer MongoDB — it is the persistent, shared store on Vercel.
   if (mongoReady) {
-    if (Buffer.isBuffer(buffer) && buffer.length > MAX_MONGO_IMAGE_SIZE) {
+    if (Buffer.isBuffer(buffer) && buffer.length > MAX_MONGO_FILE_SIZE) {
       throw new Error(
-        `Image is larger than the ${MAX_MONGO_IMAGE_SIZE / 1024 / 1024} MB MongoDB storage limit.`
+        `File is larger than the ${MAX_MONGO_FILE_SIZE / 1024 / 1024} MB MongoDB storage limit.`
       )
     }
     try {

@@ -11,7 +11,8 @@
     "seed-admin-users": "node src/scripts/seedAdminUsers.js",
     "seed-sample-users": "node src/scripts/seedUser.js --count=120",
     "export-users": "node src/scripts/exportUsersJson.js",
-    "seed-social-posts": "node src/scripts/seedSocialPosts.js"
+    "seed-social-posts": "node src/scripts/seedSocialPosts.js",
+    "migrate:video-posts": "node src/scripts/migrateVideoPosts.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",
@@ -23,7 +24,8 @@
     "mongodb": "^7.5.0",
     "mongoose": "^9.9.0",
     "multer": "^2.2.0",
-    "nodemailer": "^7.0.13"
+    "nodemailer": "^7.0.13",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "concurrently": "^10.0.3",

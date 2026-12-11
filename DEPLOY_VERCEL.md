@@ -41,6 +41,7 @@ JWT_SECRET           # long random string (REQUIRED)
 SENDGRID_API_KEY
 SENDGRID_FROM_EMAIL
 SENDGRID_FROM_NAME
+DATABASE_URL          # Neon PostgreSQL connection string for video posts
 ```
 
 Alternative (if you don't use a full `MONGODB_URI`):
@@ -60,7 +61,13 @@ strong sign of ISP routing or geographic distance, not something the React
 bundle can fix. Check `/api/health` and a normal authenticated API request from
 both networks to identify which path is slow.
 
-Keep `MONGODB_URI` configured in Vercel. MongoDB is the backend's only database.
+Keep `MONGODB_URI` and Neon `DATABASE_URL` configured in Vercel. MongoDB stores
+accounts and existing non-video posts; Neon stores video post records and video
+bytes.
+
+Before publishing video posts, run `npm run migrate:video-posts` from `server/`
+with the Neon `DATABASE_URL` configured. The server also verifies/creates the
+table and indexes when the feed first reads Neon video posts.
 
 ### Option A — GitHub (recommended)
 1. Commit and push (see **Security note** below), then in Vercel:
@@ -89,22 +96,17 @@ vercel vcr build docker . --push
 
 - `https://<your-project>.vercel.app/api/health` → `{ "status": "ok" }`
 - `https://<your-project>.vercel.app/` → loads the MiitVerse frontend.
-- Register/login flow, email verification (SendGrid), and MongoDB-backed reads.
+- Register/login flow, email verification (SendGrid), MongoDB-backed legacy
+  reads, and Neon-backed video-post reads/playback.
 
 ---
 
 ## ⚠️ Important limitations (Vercel containers are STATELESS)
 
-1. **File uploads / feed writes are local-only.** The social feed reads from
-   `server/data/social-posts.json` on the container's local filesystem
-   (`socialStore.js`) and image uploads are written to `server/data/uploads/`.
-   Container instances are ephemeral and may scale to zero — anything written to
-   the local disk will **not** survive or be shared across instances. Auth users
-   and social posts are stored in MongoDB. The local JSON store remains a
-   secondary compatibility store and must not be relied on for persistence.
-
-   **To make the feed reliable on Vercel**, store uploaded images in cloud object
-   storage (e.g. Vercel Blob / S3) rather than the container disk.
+1. **Do not rely on the local JSON or upload-directory fallbacks in production.**
+   MongoDB stores accounts and existing non-video posts; Neon stores video-post
+   metadata and video bytes. The local JSON and disk stores are development
+   compatibility fallbacks and are not shared across container instances.
 
 2. **Stateless perception.** Do not rely on any file or in-memory state persisting
    between requests or after a cold start.

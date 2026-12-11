@@ -177,7 +177,7 @@ export function updateSocialPostById(postId, patch = {}) {
   return changed;
 }
 
-export function createSocialPost(post) {
+export function createSocialPost(post, { persist = true } = {}) {
   const posts = readJson(postsFile, []);
   let imagePath = null;
 
@@ -209,8 +209,10 @@ export function createSocialPost(post) {
     visibility: post.visibility || 'public',
   };
 
-  const nextPosts = [nextPost, ...posts];
-  writeJson(postsFile, nextPosts);
+  if (persist) {
+    const nextPosts = [nextPost, ...posts];
+    writeJson(postsFile, nextPosts);
+  }
   return nextPost;
 }
 

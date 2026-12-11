@@ -1,0 +1,89 @@
+.post-video-loading,
+.post-video-error {
+  position: relative;
+  display: grid;
+  width: 100%;
+  min-height: 220px;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  border-radius: 12px;
+  color: #e8eef8;
+  background: linear-gradient(145deg, #152641, #0b1425);
+  text-align: center;
+}
+
+.post-video-shell {
+  width: 100%;
+  min-width: 0;
+}
+
+.post-video-loading::before {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: linear-gradient(105deg, transparent 25%, rgba(255, 255, 255, .1) 50%, transparent 75%);
+  transform: translateX(-100%);
+}
+
+.post-video-loading.is-active::before {
+  animation: post-video-shimmer 1.6s ease-in-out infinite;
+}
+
+.post-video-loading-icon {
+  width: 42px;
+  height: 42px;
+  fill: none;
+  stroke: #f5b62d;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.post-video-loading-copy {
+  z-index: 1;
+  display: grid;
+  gap: 4px;
+}
+
+.post-video-loading-copy strong {
+  font-size: 14px;
+}
+
+.post-video-loading-copy span {
+  color: #b7c3d6;
+  font-size: 12px;
+}
+
+.post-video-error button {
+  z-index: 1;
+  margin-top: 3px;
+  padding: 7px 14px;
+  border: 1px solid rgba(245, 182, 45, .55);
+  border-radius: 999px;
+  color: #fff;
+  background: rgba(245, 182, 45, .14);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.post-video-player {
+  display: block;
+  width: 100%;
+  max-height: 550px;
+  border-radius: 12px;
+  background: #000;
+}
+
+@keyframes post-video-shimmer {
+  to { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .post-video-loading.is-active::before {
+    animation: none;
+  }
+}

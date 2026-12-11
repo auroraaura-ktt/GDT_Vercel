@@ -7,7 +7,7 @@ This template provides a minimal setup to get React working in Vite with HMR and
 The app now has a frontend and backend split:
 
 - `client` layer: the existing React + Vite app in the repository root
-- `server` layer: a Node.js + Express API with JWT auth, role checks, and MongoDB persistence
+- `server` layer: a Node.js + Express API with JWT auth, role checks, MongoDB persistence, and Neon video-post storage
 
 ### Server stack
 
@@ -17,17 +17,28 @@ The app now has a frontend and backend split:
 - `GET /api/users` is restricted to `admin` and `moderator`
 - `DELETE /api/users/:id` is restricted to `admin`
 
-MongoDB is the only active database. The application uses records already
-present in MongoDB; data that existed only in the deleted Neo4j instance is not
-available or recoverable through this cutover.
+MongoDB stores accounts and existing non-video social posts. New video posts,
+including their feed metadata and video bytes, are stored in Neon PostgreSQL.
+Data that existed only in the deleted Neo4j instance is not available or
+recoverable through this cutover.
 
 ### Local development
 
 1. Install frontend dependencies in the repo root with `npm install`.
 2. Install backend dependencies in `server/` with `npm install`.
-3. Copy `server/.env.example` to `server/.env` and set your MongoDB and JWT values.
+3. Copy `server/.env.example` to `server/.env` and set your MongoDB, Neon, and JWT values.
 4. Start both apps from the repo root with `npm run dev`.
 5. If you want separate processes, use `npm run dev:client` and `npm run dev:server`.
+
+### Video posts
+
+The feed accepts MP4 and WebM videos up to 10 seconds and 15 MB. Set
+`DATABASE_URL` to the Neon PostgreSQL connection string, then run this once
+from `server/` to create the video-post table and indexes:
+
+```bash
+npm run migrate:video-posts
+```
 
 ### Promote a user to admin
 

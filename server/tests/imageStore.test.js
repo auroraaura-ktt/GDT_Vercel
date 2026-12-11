@@ -22,6 +22,8 @@ test('inferContentType returns correct MIME types for common extensions', () => 
   assert.equal(inferContentType('photo.gif'), 'image/gif')
   assert.equal(inferContentType('photo.webp'), 'image/webp')
   assert.equal(inferContentType('photo.svg'), 'image/svg')
+  assert.equal(inferContentType('clip.mp4'), 'video/mp4')
+  assert.equal(inferContentType('clip.webm'), 'video/webm')
   assert.equal(inferContentType('photo.PNG'), 'image/png')
   assert.equal(inferContentType('photo.JPG'), 'image/jpeg')
   assert.equal(inferContentType('document.pdf'), 'application/octet-stream')

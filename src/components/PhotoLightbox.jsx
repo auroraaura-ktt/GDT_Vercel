@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import PostImage from "./PostImage";
 
 function stopPropagation(event) {
   if (event?.stopPropagation) event.stopPropagation();
@@ -76,7 +77,14 @@ export default function PhotoLightbox({ photos = [], currentIndex = -1, onClose,
       )}
 
       <figure className="photo-lightbox-stage" onClick={stopPropagation}>
-        <img className="photo-lightbox-img" src={src} alt={`Photo ${currentIndex + 1} of ${count}`} />
+        <PostImage
+          src={src}
+          alt={`Photo ${currentIndex + 1} of ${count}`}
+          className="photo-lightbox-image-shell"
+          imageClassName="photo-lightbox-img"
+          style={{ width: "min(92vw, 900px)", minHeight: "180px", maxWidth: "92vw", maxHeight: "86vh", background: "transparent" }}
+          imageStyle={{ maxWidth: "92vw", maxHeight: "86vh", width: "auto", height: "auto", objectFit: "contain" }}
+        />
       </figure>
 
       {canNext && (

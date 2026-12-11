@@ -6,7 +6,7 @@ const navItems = [
   { label: 'Home', icon: FaHome, to: '/' },
 ]
 
-export default function LeftSidebar({ sidebarOpen, setSidebarOpen }) {
+export default function LeftSidebar({ sidebarOpen, setSidebarOpen, onHome }) {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
 
@@ -41,7 +41,13 @@ export default function LeftSidebar({ sidebarOpen, setSidebarOpen }) {
       <ul className="sidebar-menu sidebar-menu-main">
         {navItems.map(({ label, icon: Icon, to }) => (
           <li key={label}>
-            <Link to={to}>
+            <Link
+              to={to}
+              onClick={(event) => {
+                event.preventDefault()
+                onHome()
+              }}
+            >
               <Icon />
               <span>{label}</span>
             </Link>

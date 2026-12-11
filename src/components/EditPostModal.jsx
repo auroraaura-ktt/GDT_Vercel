@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FaCamera, FaPaperclip } from "react-icons/fa";
 import { apiRequest, resolveApiUrl } from "../lib/api";
+import { getVideoDuration, getVideoFileType, isVideoFile } from "../lib/media";
 
 const MAX_NEW_UPLOADS = 10;
 const MAX_FILE_SIZE = 15 * 1024 * 1024; // matches the existing backend upload limit
@@ -10,6 +11,13 @@ function isImageMedia(entry) {
   return entry.type
     ? String(entry.type).startsWith("image/")
     : /\.(png|jpe?g|gif|webp|svg)$/i.test(entry.url || "");
+}
+
+function isVideoMedia(entry) {
+  if (!entry) return false;
+  return entry.type
+    ? String(entry.type).startsWith("video/")
+    : /\.(mp4|webm)$/i.test(entry.url || "");
 }
 
 // Derive the media this post currently owns, including any legacy single
@@ -95,14 +103,50 @@ export default function EditPostModal({ post = {}, isOpen, onClose, onSaved }) {
     setErrorMessage("");
   };
 
-  const addNewFiles = (event) => {
+  const addNewFiles = async (event) => {
     const files = Array.from(event.target.files || []);
     if (files.length === 0) return;
 
-    const oversized = files.filter((file) => file.size > MAX_FILE_SIZE).length;
-    const accepted = files.filter((file) => file.size <= MAX_FILE_SIZE);
+    const accepted = [];
+    let oversized = 0;
+    let invalidVideos = 0;
+    let tooLongVideos = 0;
+    let videoCount = existing.filter((entry) => !entry.removed && isVideoMedia(entry)).length
+      + newFiles.filter(isVideoFile).length;
+    for (const file of files) {
+      if (file.size > MAX_FILE_SIZE) {
+        oversized += 1;
+        continue;
+      }
+      if (isVideoFile(file)) {
+        if (!getVideoFileType(file) || videoCount >= 1) {
+          invalidVideos += 1;
+          continue;
+        }
+        try {
+          if (await getVideoDuration(file) > 10) {
+            tooLongVideos += 1;
+            continue;
+          }
+        } catch {
+          invalidVideos += 1;
+          continue;
+        }
+        videoCount += 1;
+      }
+      accepted.push(file);
+    }
+
     setNewFiles((current) => [...current, ...accepted].slice(0, MAX_NEW_UPLOADS));
-    setErrorMessage(oversized > 0 ? `${oversized} file(s) skipped because they exceed the 15 MB size limit.` : "");
+    if (tooLongVideos > 0) {
+      setErrorMessage(`${tooLongVideos} video(s) skipped because videos must be 10 seconds or shorter.`);
+    } else if (oversized > 0) {
+      setErrorMessage(`${oversized} file(s) skipped because they exceed the 15 MB size limit.`);
+    } else if (invalidVideos > 0) {
+      setErrorMessage("Only one MP4 or WebM video can be attached to a post.");
+    } else {
+      setErrorMessage("");
+    }
   };
 
   const removeNewImage = (index) => setNewImages((current) => current.filter((_, position) => position !== index));

@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import multer from 'multer';
+import jwt from 'jsonwebtoken';
 
 import { authMiddleware } from '../middleware/authMiddleware.js';
 import { requireRole } from '../middleware/roleMiddleware.js';
+import { env } from '../config/env.js';
 import {
   createSocialPost,
   getSocialFollows,
   saveSocialFollows,
-  listAllSocialPosts,
   deleteSocialPostById,
   updateSocialPostById,
   toggleSocialPostLike,
@@ -19,18 +20,89 @@ import {
 } from '../utils/socialStore.js';
 import { listPageRecords } from '../utils/pagePersistence.js';
 import { deleteSocialPostFromMongo, listSocialPostsFromMongo, persistSocialPost } from '../utils/socialPersistence.js';
+import {
+  createNeonVideoPost,
+  deleteNeonVideoPost,
+  findNeonVideoPost,
+  getNeonVideoFileRange,
+  listNeonVideoPosts,
+  updateNeonVideoPost,
+} from '../utils/neonVideoStore.js';
 import { getUserFromMongo, listVerifiedUserIds } from '../utils/userPersistence.js';
 import { createReport, deleteReportById, listReports, updateReportById } from '../utils/reportStore.js';
 import { storeImage, getStoredFile, inferContentType } from '../utils/imageStore.js';
+import { parseByteRange, parseByteRangeRequest } from '../utils/videoRange.js';
 
 const router = Router();
-// Persistent image storage now lives in MongoDB (see imageStore.js). A 15 MB
-// limit keeps us safely under MongoDB's 16 MB document maximum while still
-// being generous for social-media images.
+// Photos and attachments use MongoDB; video bytes go to Neon. The 15 MB upload
+// limit stays below MongoDB's 16 MB document maximum for non-video media.
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 15 * 1024 * 1024 },
 });
+
+function isSupportedVideoUpload(file) {
+  const contentType = getUploadContentType(file)
+  return (
+    (contentType === 'video/mp4' && /\.mp4$/i.test(file.originalname || '')) ||
+    (contentType === 'video/webm' && /\.webm$/i.test(file.originalname || ''))
+  )
+}
+
+function getUploadContentType(file) {
+  const isVideoExtension = /\.(mp4|webm)$/i.test(file.originalname || '')
+  if (file.mimetype === 'application/octet-stream' && isVideoExtension) {
+    return inferContentType(file.originalname)
+  }
+  return file.mimetype
+}
+
+function isVideoUpload(file) {
+  return file.mimetype?.startsWith('video/') || /\.(mp4|webm|mov)$/i.test(file.originalname || '')
+}
+
+function isVideoMedia(item) {
+  const url = typeof item === 'string' ? item : item?.url
+  const type = typeof item === 'object' && item ? item.type : null
+  return type
+    ? String(type).startsWith('video/')
+    : typeof url === 'string' && /\.(mp4|webm)$/i.test(url)
+}
+
+function isNeonVideoPost(post) {
+  return post?.storageBackend === 'neon'
+}
+
+async function listSocialPosts(filter = {}) {
+  const [mongoPosts, videoPosts] = await Promise.all([
+    listSocialPostsFromMongo(filter),
+    listNeonVideoPosts({
+      userId: filter.userId,
+      includeSuspended: filter.includeSuspended === true,
+    }),
+  ])
+  const postsById = new Map()
+  for (const post of [...mongoPosts, ...videoPosts]) {
+    postsById.set(String(post.id), post)
+  }
+  return [...postsById.values()].sort((left, right) =>
+    new Date(right.createdAt || 0).getTime() - new Date(left.createdAt || 0).getTime()
+  )
+}
+
+async function findSocialPost(postId, { includeSuspended = true } = {}) {
+  const videoPost = await findNeonVideoPost(postId, { includeSuspended })
+  if (videoPost) return videoPost
+  const [mongoPost] = await listSocialPostsFromMongo({
+    id: String(postId),
+    includeSuspended,
+  })
+  return mongoPost || null
+}
+
+async function saveSocialPost(post) {
+  return isNeonVideoPost(post) ? updateNeonVideoPost(post) : persistSocialPost(post)
+}
 
 async function enrichPostAuthors(posts = []) {
   let pages = []
@@ -94,6 +166,9 @@ router.post('/uploads', authMiddleware, upload.single('image'), async (req, res)
   if (!file) {
     return res.status(400).json({ message: 'No image file provided' });
   }
+  if (!file.mimetype?.startsWith('image/')) {
+    return res.status(400).json({ message: 'Only images can be uploaded to this endpoint.' })
+  }
 
   const fileName = `${Date.now()}-${file.originalname?.replace(/[^a-zA-Z0-9.-]/g, '_') || 'upload'}`;
   try {
@@ -139,7 +214,7 @@ async function canUserAccessFile(user, fileName) {
 
   const normalizedFileName = String(fileName)
   const following = getSocialFollows(user.id)
-  const posts = await listSocialPostsFromMongo({ suspended: { $ne: true } })
+  const posts = await listSocialPosts({ suspended: { $ne: true } })
   const visiblePosts = getVisiblePosts(posts, user.id, following)
 
   const referencesFile = (post) => {
@@ -152,6 +227,122 @@ async function canUserAccessFile(user, fileName) {
 
   return visiblePosts.some(referencesFile)
 }
+
+async function findVisibleVideoPost(user, postId) {
+  const isAdmin = user.role === 'admin'
+  const post = await findNeonVideoPost(postId, { includeSuspended: isAdmin })
+  const visiblePost = isAdmin
+    ? post
+    : post && getVisiblePosts(
+        [post],
+        user.id,
+        getSocialFollows(user.id)
+      )[0]
+  return visiblePost ? { post, isAdmin } : null
+}
+
+async function sendVideoResponse(req, res, postId, next) {
+  try {
+    const rangeRequest = parseByteRangeRequest(req.headers.range)
+    const stored = await getNeonVideoFileRange(postId, rangeRequest)
+    if (!stored || !Buffer.isBuffer(stored.video_data)) {
+      return res.status(404).json({ message: 'Video not found' })
+    }
+
+    if (!['video/mp4', 'video/webm'].includes(stored.content_type)) {
+      return res.status(415).json({ message: 'This video format cannot be played inline.' })
+    }
+
+    const size = Number(stored.size)
+    const range = rangeRequest.kind === 'full'
+      ? parseByteRange(null, size)
+      : parseByteRange(req.headers.range, size)
+    if (!range) {
+      res.setHeader('Content-Range', `bytes */${size}`)
+      res.setHeader('Accept-Ranges', 'bytes')
+      return res.status(416).end()
+    }
+
+    const content = stored.video_data
+    if (content.length !== range.end - range.start + 1) {
+      return res.status(500).json({ message: 'Unable to read the requested video range.' })
+    }
+
+    res.setHeader('Content-Type', stored.content_type)
+    res.setHeader('Content-Length', String(content.length))
+    res.setHeader('Content-Disposition', 'inline')
+    res.setHeader('Accept-Ranges', 'bytes')
+    res.setHeader('Cache-Control', 'private, no-store')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    if (range.partial) {
+      res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${size}`)
+    }
+    return res.status(range.partial ? 206 : 200).send(content)
+  } catch (error) {
+    return next(error)
+  }
+}
+
+router.get('/videos/:postId/playback', authMiddleware, async (req, res, next) => {
+  try {
+    const access = await findVisibleVideoPost(req.user, req.params.postId)
+    if (!access) {
+      return res.status(404).json({ message: 'Video not found' })
+    }
+
+    const token = jwt.sign({
+      scope: 'video-stream',
+      postId: String(access.post.id),
+      userId: String(req.user.id),
+      isAdmin: access.isAdmin,
+    }, env.jwtSecret, { expiresIn: '15m' })
+
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    return res.json({
+      url: `/social/videos/${encodeURIComponent(access.post.id)}/stream?token=${encodeURIComponent(token)}`,
+    })
+  } catch (error) {
+    return next(error)
+  }
+})
+
+router.get('/videos/:postId/stream', async (req, res, next) => {
+  try {
+    const token = typeof req.query.token === 'string' ? req.query.token : ''
+    let claims
+    try {
+      claims = jwt.verify(token, env.jwtSecret)
+    } catch {
+      return res.status(401).json({ message: 'Invalid or expired video playback token' })
+    }
+
+    if (
+      claims.scope !== 'video-stream' ||
+      String(claims.postId) !== String(req.params.postId) ||
+      !claims.userId
+    ) {
+      return res.status(401).json({ message: 'Invalid video playback token' })
+    }
+
+    return sendVideoResponse(req, res, req.params.postId, next)
+  } catch (error) {
+    return next(error)
+  }
+})
+
+router.get('/videos/:postId', authMiddleware, async (req, res, next) => {
+  try {
+    const access = await findVisibleVideoPost(req.user, req.params.postId)
+    if (!access) {
+      return res.status(404).json({ message: 'Video not found' })
+    }
+    return sendVideoResponse(req, res, access.post.id, next)
+  } catch (error) {
+    return next(error)
+  }
+})
 
 // Secure, authenticated file download with enforced authorization. Unauthorized
 // requests (no/invalid token -> 401, not allowed to view the source post -> 403)
@@ -231,7 +422,7 @@ router.get('/posts', authMiddleware, async (req, res) => {
       console.warn('Failed to resolve verified accounts for user posts:', error.message)
     }
 
-    const posts = (await enrichPostAuthors(await listSocialPostsFromMongo({ userId: String(userId), suspended: { $ne: true } })))
+    const posts = (await enrichPostAuthors(await listSocialPosts({ userId: String(userId), suspended: { $ne: true } })))
       .map((post) => (
         post ? { ...post, isVerified: verifiedAuthorIds.has(String(post.userId)) } : post
       ))
@@ -272,9 +463,7 @@ router.get('/posts', authMiddleware, async (req, res) => {
     console.warn('Failed to resolve verified accounts for feed:', error.message)
   }
 
-  // MongoDB is the shared source for both Feed and Admin. The JSON store is
-  // retained only as a local mirror for compatibility, never as a feed source.
-  const databasePosts = await listSocialPostsFromMongo({ suspended: { $ne: true } })
+  const databasePosts = await listSocialPosts({ suspended: { $ne: true } })
   const visiblePosts = applyUserPostWeightedShuffle(getVisiblePosts(databasePosts, req.user.id, following), { pagePostUserIds })
 
   const startIndex = cursor
@@ -361,19 +550,27 @@ router.post('/posts', authMiddleware, upload.fields([
     fileSize: req.file?.size,
   })
 
-  // Multiple-photo support: every uploaded file for this submission belongs to
-  // ONE post. All files are stored with the existing imageStore (MongoDB on
-  // Vercel, local disk fallback in dev) and returned as usable server URLs.
+  // All files in the submission belong to one post. Photos and attachments
+  // continue using imageStore; video bytes and their post record go to Neon.
   const uploadedFiles = [...(req.files?.images || []), ...(req.files?.image || [])];
+  const uploadedVideos = uploadedFiles.filter(isVideoUpload)
+  if (uploadedVideos.some((file) => !isSupportedVideoUpload(file))) {
+    return res.status(400).json({ message: 'Videos must be MP4 or WebM files.' })
+  }
+  if (uploadedVideos.length > 1) {
+    return res.status(400).json({ message: 'A post can contain only one video.' })
+  }
+  const videoUpload = uploadedVideos[0] || null
   const mediaItems = [];
 
-  for (const file of uploadedFiles) {
+  for (const file of uploadedFiles.filter((item) => !isVideoUpload(item))) {
     const fileName = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${file.originalname?.replace(/[^a-zA-Z0-9.-]/g, '_') || 'upload'}`;
+    const contentType = getUploadContentType(file)
     try {
-      await storeImage(file.buffer, fileName, file.mimetype);
+      await storeImage(file.buffer, fileName, contentType);
       mediaItems.push({
         url: `/api/social/uploads/${fileName}`,
-        type: file.mimetype || null,
+        type: contentType || null,
         name: file.originalname || null,
         size: Number(file.size) || null,
       });
@@ -397,21 +594,31 @@ router.post('/posts', authMiddleware, upload.fields([
   // Keep the legacy single-image field working while exposing the full media
   // list. A single uploaded photo also populates `image` so old readers (Admin,
   // existing cards) keep rendering it unchanged.
-  if (!resolvedImageUrl && mediaItems.length > 0) {
-    resolvedImageUrl = mediaItems[0].url;
+  if (!resolvedImageUrl) {
+    resolvedImageUrl = mediaItems.find((item) => item.type?.startsWith('image/'))?.url || null;
   }
 
   console.log('[POST /api/social/posts] stored image URL:', resolvedImageUrl, 'media count:', mediaItems.length)
 
-  if (!content.trim() && !resolvedImageUrl) {
-    return res.status(400).json({ message: 'Post content or an image is required' });
+  if (!content.trim() && !resolvedImageUrl && mediaItems.length === 0 && !videoUpload) {
+    return res.status(400).json({ message: 'Post content or media is required' });
   }
 
   const post = createSocialPost({
     ...req.body,
     content,
     image: resolvedImageUrl,
-    media: mediaItems,
+    media: [
+      ...mediaItems,
+      ...(videoUpload
+        ? [{
+            url: `/api/social/videos/pending`,
+            type: getUploadContentType(videoUpload),
+            name: videoUpload.originalname || null,
+            size: Number(videoUpload.size) || null,
+          }]
+        : []),
+    ],
     userId: postUserId,
     username: displayName,
     // Persist the author type with the post. Feed reads can then render page
@@ -420,10 +627,23 @@ router.post('/posts', authMiddleware, upload.fields([
       ? { source: 'page', postType: 'page', authorType: 'page', pageName: displayName }
       : { source: 'user', postType: 'user', authorType: 'user', profilePicture: req.body?.profilePicture || null }),
     suspended: false,
-  });
+    ...(videoUpload ? { storageBackend: 'neon' } : {}),
+  }, { persist: !videoUpload });
+
+  if (videoUpload) {
+    post.media = post.media.map((item) => item.url.endsWith('/pending')
+      ? { ...item, url: `/api/social/videos/${encodeURIComponent(post.id)}` }
+      : item
+    )
+  }
 
   try {
-    const persistence = await persistSocialPost(post);
+    const savedPost = videoUpload
+      ? await createNeonVideoPost(post, videoUpload.buffer, getUploadContentType(videoUpload))
+      : post
+    const persistence = videoUpload
+      ? { neonSaved: true }
+      : await persistSocialPost(post);
 
     // The blue mark belongs to the account. Resolve it for the freshly created
     // post so the author's own new post shows the badge without waiting for the
@@ -439,15 +659,15 @@ router.post('/posts', authMiddleware, upload.fields([
       }
     }
 
-    return res.status(201).json({ post: { ...post, isVerified: authorVerified }, persistence });
+    return res.status(201).json({ post: { ...savedPost, isVerified: authorVerified }, persistence });
   } catch (error) {
-    console.error('MongoDB post persistence failed:', error.message);
-    deleteSocialPostById(post.id);
+    console.error(videoUpload ? 'Neon video post persistence failed:' : 'MongoDB post persistence failed:', error.message);
+    if (!videoUpload) deleteSocialPostById(post.id);
     res.status(503).json({ message: 'Post could not be saved. Please try again.' });
   }
 });
 
-router.post('/posts/:id/likes', authMiddleware, async (req, res) => {
+router.post('/posts/:id/likes', authMiddleware, async (req, res, next) => {
   const account = {
     id: req.user.id,
     username: req.user.username,
@@ -455,7 +675,7 @@ router.post('/posts/:id/likes', authMiddleware, async (req, res) => {
   let result = toggleSocialPostLike(req.params.id, account)
 
   if (!result) {
-    const [databasePost] = await listSocialPostsFromMongo({ id: String(req.params.id), includeSuspended: true })
+    const databasePost = await findSocialPost(req.params.id, { includeSuspended: true })
     result = togglePostLikeOnPost(databasePost, account)
   }
 
@@ -464,15 +684,15 @@ router.post('/posts/:id/likes', authMiddleware, async (req, res) => {
   }
 
   try {
-    await persistSocialPost(result.post)
+    await saveSocialPost(result.post)
   } catch (error) {
-    console.error('Like persistence failed:', error.message)
+    return next(error)
   }
 
   res.json(result)
 })
 
-router.post('/posts/:id/comments', authMiddleware, async (req, res) => {
+router.post('/posts/:id/comments', authMiddleware, async (req, res, next) => {
   const content = String(req.body?.content || '').trim()
   if (!content) return res.status(400).json({ message: 'Comment cannot be empty' })
   if (content.length > 500) return res.status(400).json({ message: 'Comment must be 500 characters or fewer' })
@@ -485,21 +705,21 @@ router.post('/posts/:id/comments', authMiddleware, async (req, res) => {
   let result = addSocialPostComment(req.params.id, comment)
 
   if (!result) {
-    const [databasePost] = await listSocialPostsFromMongo({ id: String(req.params.id), includeSuspended: true })
+    const databasePost = await findSocialPost(req.params.id, { includeSuspended: true })
     result = addCommentToPost(databasePost, comment)
   }
   if (!result) return res.status(404).json({ message: 'Post not found' })
 
   try {
-    await persistSocialPost(result.post)
+    await saveSocialPost(result.post)
   } catch (error) {
-    console.error('Comment persistence failed:', error.message)
+    return next(error)
   }
   return res.status(201).json(result)
 })
 
-router.post('/posts/:id/reports', authMiddleware, (req, res) => {
-  const post = listAllSocialPosts().find((item) => String(item?.id) === String(req.params.id));
+router.post('/posts/:id/reports', authMiddleware, async (req, res) => {
+  const post = await findSocialPost(req.params.id)
   if (!post) return res.status(404).json({ message: 'Post not found' });
 
   const { type, details } = req.body || {};
@@ -521,7 +741,7 @@ router.post('/posts/:id/reports', authMiddleware, (req, res) => {
 });
 
 async function findOwnedPost(req, postId) {
-  const [post] = await listSocialPostsFromMongo({ id: String(postId), includeSuspended: true })
+  const post = await findSocialPost(postId, { includeSuspended: true })
   if (!post) return null
 
   if (String(post.userId) === String(req.user.id) || req.user.role === 'admin') return post
@@ -589,14 +809,38 @@ router.patch('/posts/:id', authMiddleware, upload.fields([
     // photos and ordinary files are stored through imageStore (MongoDB on
     // Render/Vercel, local disk fallback in dev).
     const uploadedFiles = [...(req.files?.images || []), ...(req.files?.image || [])]
+    const uploadedVideos = uploadedFiles.filter(isVideoUpload)
+    if (uploadedVideos.some((file) => !isSupportedVideoUpload(file))) {
+      return res.status(400).json({ message: 'Videos must be MP4 or WebM files.' })
+    }
+    const removeTokensForValidation = new Set(removeMedia.map(mediaStorageToken).filter(Boolean))
+    const existingVideos = new Set((Array.isArray(post.media) ? post.media : [])
+      .filter(isVideoMedia)
+      .map((item) => {
+        const url = typeof item === 'string' ? item : item?.url
+        return typeof url === 'string' ? url : ''
+      })
+      .filter((url) => url && !removeTokensForValidation.has(mediaStorageToken(url))))
+    if (
+      typeof post.image === 'string' &&
+      isVideoMedia(post.image) &&
+      !removeTokensForValidation.has(mediaStorageToken(post.image))
+    ) {
+      existingVideos.add(post.image)
+    }
+    if (uploadedVideos.length + existingVideos.size > 1) {
+      return res.status(400).json({ message: 'A post can contain only one video.' })
+    }
+    const videoUpload = uploadedVideos[0] || null
     const newMedia = []
-    for (const file of uploadedFiles) {
+    for (const file of uploadedFiles.filter((item) => !isVideoUpload(item))) {
       const fileName = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${file.originalname?.replace(/[^a-zA-Z0-9.-]/g, '_') || 'upload'}`
+      const contentType = getUploadContentType(file)
       try {
-        await storeImage(file.buffer, fileName, file.mimetype)
+        await storeImage(file.buffer, fileName, contentType)
         newMedia.push({
           url: `/api/social/uploads/${fileName}`,
-          type: file.mimetype || null,
+          type: contentType || null,
           name: file.originalname || null,
           size: Number(file.size) || null,
         })
@@ -604,6 +848,14 @@ router.patch('/posts/:id', authMiddleware, upload.fields([
         console.error('[PATCH /api/social/posts] media store failed:', error.message)
         return res.status(503).json({ message: 'Media could not be saved. Please try again.' })
       }
+    }
+    if (videoUpload) {
+      newMedia.push({
+        url: `/api/social/videos/${encodeURIComponent(post.id)}`,
+        type: getUploadContentType(videoUpload),
+        name: videoUpload.originalname || null,
+        size: Number(videoUpload.size) || null,
+      })
     }
 
     // Rebuild this post's media list from its own existing entries. A legacy
@@ -625,7 +877,7 @@ router.patch('/posts/:id', authMiddleware, upload.fields([
     const media = [...keptMedia, ...newMedia]
 
     const firstImage = media.find((entry) => isImageLike(entry.url, entry.type))
-    const image = firstImage ? firstImage.url : (media.length > 0 ? media[0].url : null)
+    const image = firstImage ? firstImage.url : null
 
     if (!content && !image && media.length === 0) {
       return res.status(400).json({ message: 'Post content or media is required' })
@@ -635,9 +887,20 @@ router.patch('/posts/:id', authMiddleware, upload.fields([
     // text/media never overwrites author, timestamps, reactions, comments,
     // verification-related or moderation fields.
     const updated = { ...post, content, image, media }
-
-    await persistSocialPost(updated)
-    updateSocialPostById(post.id, { content, image, media })
+    if (isNeonVideoPost(post)) {
+      await updateNeonVideoPost(updated, {
+        videoData: videoUpload?.buffer || null,
+        contentType: videoUpload ? getUploadContentType(videoUpload) : null,
+      })
+    } else if (videoUpload) {
+      updated.storageBackend = 'neon'
+      await createNeonVideoPost(updated, videoUpload.buffer, getUploadContentType(videoUpload))
+      await deleteSocialPostFromMongo(post.id)
+      deleteSocialPostById(post.id)
+    } else {
+      await persistSocialPost(updated)
+      updateSocialPostById(post.id, { content, image, media })
+    }
     return res.json({ post: updated })
   } catch (error) {
     return next(error)
@@ -649,8 +912,13 @@ router.delete('/posts/:id', authMiddleware, async (req, res, next) => {
     const post = await findOwnedPost(req, req.params.id)
     if (!post) return res.status(403).json({ message: 'You can only delete your own posts.' })
 
-    await deleteSocialPostFromMongo(post.id)
-    deleteSocialPostById(post.id)
+    if (isNeonVideoPost(post)) {
+      await deleteNeonVideoPost(post.id)
+      await deleteSocialPostFromMongo(post.id)
+    } else {
+      await deleteSocialPostFromMongo(post.id)
+      deleteSocialPostById(post.id)
+    }
     return res.json({ message: 'Deleted', id: post.id })
   } catch (error) {
     return next(error)
@@ -659,7 +927,7 @@ router.delete('/posts/:id', authMiddleware, async (req, res, next) => {
 
 router.delete('/posts/:postId/comments/:commentId', authMiddleware, requireRole('admin'), async (req, res) => {
   const { postId, commentId } = req.params || {}
-  const [post] = await listSocialPostsFromMongo({ id: String(postId), includeSuspended: true })
+  const post = await findSocialPost(postId, { includeSuspended: true })
   if (!post) return res.status(404).json({ message: 'Post not found' })
 
   if (!Array.isArray(post.comments)) {
@@ -673,15 +941,19 @@ router.delete('/posts/:postId/comments/:commentId', authMiddleware, requireRole(
 
   const nextComments = post.comments.filter((comment) => String(comment?.id) !== String(commentId))
   const updated = { ...post, comments: nextComments }
-  const persisted = updateSocialPostById(post.id, { comments: nextComments })
-  if (!persisted) {
-    return res.status(404).json({ message: 'Comment not found' })
-  }
-
   try {
-    await persistSocialPost(updated)
+    if (isNeonVideoPost(post)) {
+      await updateNeonVideoPost(updated)
+    } else {
+      const persisted = updateSocialPostById(post.id, { comments: nextComments })
+      if (!persisted) {
+        return res.status(404).json({ message: 'Comment not found' })
+      }
+      await persistSocialPost(updated)
+    }
   } catch (error) {
     console.warn('Admin comment delete persistence failed:', error.message)
+    return res.status(503).json({ message: 'Comment could not be deleted from the database.' })
   }
 
   return res.json({ message: 'Comment deleted', post: updated })
@@ -710,18 +982,23 @@ router.delete('/reports/:id', authMiddleware, requireRole('admin'), (req, res) =
 
 // Admin: list all posts
 router.get('/posts/all', authMiddleware, requireRole('admin'), async (req, res) => {
-  const posts = await enrichPostAuthors(await listSocialPostsFromMongo({ includeSuspended: true }))
+  const posts = await enrichPostAuthors(await listSocialPosts({ includeSuspended: true }))
   res.json({ posts })
 })
 
 // Admin: delete a post by id
 router.delete('/posts/:id', authMiddleware, requireRole('admin'), async (req, res) => {
   const { id } = req.params || {}
-  const exists = (await listSocialPostsFromMongo({ includeSuspended: true })).some((post) => String(post?.id) === String(id))
-  if (!exists) return res.status(404).json({ message: 'Post not found' })
+  const post = await findSocialPost(id, { includeSuspended: true })
+  if (!post) return res.status(404).json({ message: 'Post not found' })
   try {
-    await deleteSocialPostFromMongo(id)
-    deleteSocialPostById(id)
+    if (isNeonVideoPost(post)) {
+      await deleteNeonVideoPost(id)
+      await deleteSocialPostFromMongo(id)
+    } else {
+      await deleteSocialPostFromMongo(id)
+      deleteSocialPostById(id)
+    }
     return res.json({ message: 'Deleted' })
   } catch (error) {
     console.error('Post deletion failed:', error.message)
@@ -733,12 +1010,19 @@ router.delete('/posts/:id', authMiddleware, requireRole('admin'), async (req, re
 router.patch('/posts/:id', authMiddleware, requireRole('admin'), async (req, res) => {
   const { id } = req.params || {}
   const patch = req.body || {}
-  const updated = updateSocialPostById(id, patch)
-  if (!updated) return res.status(404).json({ message: 'Post not found' })
+  const post = await findSocialPost(id, { includeSuspended: true })
+  if (!post) return res.status(404).json({ message: 'Post not found' })
+  const updated = { ...post, ...patch }
   try {
-    await persistSocialPost(updated)
+    if (isNeonVideoPost(post)) {
+      await updateNeonVideoPost(updated)
+    } else {
+      updateSocialPostById(id, patch)
+      await persistSocialPost(updated)
+    }
   } catch (error) {
-    console.warn('Admin post update persistence failed:', error.message)
+    console.error('Admin post update persistence failed:', error.message)
+    return res.status(503).json({ message: 'Post could not be updated in the database.' })
   }
   res.json({ post: updated })
 })

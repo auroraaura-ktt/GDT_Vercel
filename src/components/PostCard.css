@@ -308,6 +308,11 @@
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
 }
 
+.photo-lightbox-image-shell {
+  min-width: 0;
+  overflow: visible;
+}
+
 .photo-lightbox-counter {
   position: absolute;
   bottom: 20px;

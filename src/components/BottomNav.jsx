@@ -1,9 +1,9 @@
 import { Link, useNavigate } from "react-router-dom";
-import { FaCommentDots, FaSignOutAlt, FaUser } from "react-icons/fa";
+import { FaCommentDots, FaHome, FaSignOutAlt, FaUser } from "react-icons/fa";
 import { useAuth } from "../context/useAuth";
 import "./BottomNav.css";
 
-export default function BottomNav() {
+export default function BottomNav({ onHome }) {
   const { logout } = useAuth();
   const navigate = useNavigate();
 
@@ -14,6 +14,10 @@ export default function BottomNav() {
 
   return (
     <nav className="bottom-nav" aria-label="Mobile account navigation">
+      <button className="nav-item" type="button" onClick={onHome} aria-label="Refresh and go to first feed post">
+        <FaHome aria-hidden="true" />
+        <span>Home</span>
+      </button>
       <Link className="nav-item" to="/profile" aria-label="View profile">
         <FaUser aria-hidden="true" />
         <span>Profile</span>

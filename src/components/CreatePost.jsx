@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { FaCamera, FaPaperPlane, FaPaperclip, FaSync } from "react-icons/fa";
+import { FaCamera, FaPaperPlane, FaPaperclip, FaSync, FaVideo } from "react-icons/fa";
 import { useAuth } from "../context/useAuth";
+import { getVideoDuration, getVideoFileType, isVideoFile } from "../lib/media";
 
 const MAX_POST_LENGTH = 280;
 
 export default function CreatePost({ onAddPost, onRefresh, isRefreshing }) {
-  const { user, token } = useAuth();
+  const { user } = useAuth();
   const [videoOpen, setVideoOpen] = useState(false);
   const [streamError, setStreamError] = useState(null);
   const [content, setContent] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
+  const [isPosting, setIsPosting] = useState(false);
   const [selectedImage, setSelectedImage] = useState(null);
   const [imagePreview, setImagePreview] = useState("");
   // Multiple-photo support: every selected file belongs to ONE post. The old
@@ -93,7 +95,7 @@ export default function CreatePost({ onAddPost, onRefresh, isRefreshing }) {
     setSelectedImages((current) => current.filter((_, position) => position !== index));
   }
 
-  function handleFileSelect(event) {
+  async function handleFileSelect(event) {
     const files = Array.from(event.target.files || []);
     if (files.length === 0) return;
 
@@ -106,10 +108,29 @@ export default function CreatePost({ onAddPost, onRefresh, isRefreshing }) {
 
     const accepted = [];
     let oversized = 0;
+    let invalidVideos = 0;
+    let tooLongVideos = 0;
+    let videoCount = selectedFiles.filter(isVideoFile).length;
     for (const file of files) {
       if (file.size > MAX_FILE_SIZE) {
         oversized += 1;
         continue;
+      }
+      if (isVideoFile(file)) {
+        if (!getVideoFileType(file) || videoCount >= 1) {
+          invalidVideos += 1;
+          continue;
+        }
+        try {
+          if (await getVideoDuration(file) > 10) {
+            tooLongVideos += 1;
+            continue;
+          }
+        } catch {
+          invalidVideos += 1;
+          continue;
+        }
+        videoCount += 1;
       }
       accepted.push(file);
       if (accepted.length >= room) break;
@@ -119,8 +140,12 @@ export default function CreatePost({ onAddPost, onRefresh, isRefreshing }) {
       setSelectedFiles((current) => [...current, ...accepted]);
     }
 
-    if (oversized > 0) {
+    if (tooLongVideos > 0) {
+      setErrorMessage(`${tooLongVideos} video(s) skipped because videos must be 10 seconds or shorter.`);
+    } else if (oversized > 0) {
       setErrorMessage(`${oversized} file(s) skipped because they exceed the 15 MB size limit.`);
+    } else if (invalidVideos > 0) {
+      setErrorMessage("Only one MP4 or WebM video can be attached to a post.");
     } else if (accepted.length < files.length) {
       setErrorMessage(`A post can contain at most ${MAX_PHOTOS} photos/files in total.`);
     } else {
@@ -132,7 +157,7 @@ export default function CreatePost({ onAddPost, onRefresh, isRefreshing }) {
     setSelectedFiles((current) => current.filter((_, position) => position !== index));
   }
 
-  function handlePostSubmit(event) {
+  async function handlePostSubmit(event) {
     event.preventDefault();
 
     const trimmedContent = content.trim();
@@ -174,16 +199,23 @@ export default function CreatePost({ onAddPost, onRefresh, isRefreshing }) {
       visibility: "public",
     };
 
-    if (typeof onAddPost === "function") {
-      onAddPost(newPost);
-    }
+    setIsPosting(true);
+    try {
+      if (typeof onAddPost === "function") {
+        await onAddPost(newPost);
+      }
 
-    setContent("");
-    setErrorMessage("");
-    setSelectedImage(null);
-    setImagePreview("");
-    setSelectedImages([]);
-    setSelectedFiles([]);
+      setContent("");
+      setErrorMessage("");
+      setSelectedImage(null);
+      setImagePreview("");
+      setSelectedImages([]);
+      setSelectedFiles([]);
+    } catch (error) {
+      setErrorMessage(error.message || "The post could not be saved. Please try again.");
+    } finally {
+      setIsPosting(false);
+    }
   }
 
   return (
@@ -234,7 +266,7 @@ export default function CreatePost({ onAddPost, onRefresh, isRefreshing }) {
               }}
             >
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                📄 {file.name}
+                {isVideoFile(file) ? <FaVideo aria-hidden="true" /> : "📄"} {file.name}
               </span>
               <button
                 type="button"
@@ -302,11 +334,15 @@ export default function CreatePost({ onAddPost, onRefresh, isRefreshing }) {
           <FaPaperclip /> File
           <input type="file" multiple style={{ display: "none" }} onChange={handleFileSelect} />
         </label>
+        <label style={{ cursor: "pointer" }} title="MP4 or WebM, up to 10 seconds and 15 MB">
+          <FaVideo /> Video
+          <input type="file" accept="video/mp4,video/webm" style={{ display: "none" }} onChange={handleFileSelect} />
+        </label>
         <button type="button" className="video-trigger" onClick={onRefresh}>
           {isRefreshing ? <span className="button-spinner" aria-hidden="true" /> : <FaSync />} {isRefreshing ? 'Refreshing…' : 'Refresh'}
         </button>
-        <button type="submit">
-          <FaPaperPlane /> Post
+        <button type="submit" disabled={isPosting}>
+          <FaPaperPlane /> {isPosting ? "Posting…" : "Post"}
         </button>
       </div>
     </form>

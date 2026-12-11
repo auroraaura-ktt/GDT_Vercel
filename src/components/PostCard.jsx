@@ -4,25 +4,15 @@ import ReactionModal from "./ReactionModal";
 import VerifiedBadge from "./VerifiedBadge";
 import PhotoLightbox from "./PhotoLightbox";
 import EditPostModal from "./EditPostModal";
-import { resolveApiUrl, apiRequest, downloadProtectedFile } from "../lib/api";
+import PostImage from "./PostImage";
+import PostVideo from "./PostVideo";
+import { apiRequest, downloadProtectedFile } from "../lib/api";
+import { formatRelativeTime } from "../lib/relativeTime";
 import { useAuth } from "../context/useAuth";
 import { useVerifiedAuthors } from "../lib/useVerifiedAuthors";
 
-function formatTimestamp(value) {
-  if (!value) return "just now";
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "just now";
-
-  const minutesAgo = Math.max(1, Math.floor((Date.now() - date.getTime()) / 60000));
-
-  if (minutesAgo < 60) return `${minutesAgo}m ago`;
-  if (minutesAgo < 1440) return `${Math.floor(minutesAgo / 60)}h ago`;
-  return `${Math.floor(minutesAgo / 1440)}d ago`;
-}
-
 export default function PostCard({ post = {}, onPostUpdated, onPostDeleted }) {
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   const verifiedAuthors = useVerifiedAuthors();
 
   const {
@@ -211,23 +201,23 @@ export default function PostCard({ post = {}, onPostUpdated, onPostDeleted }) {
     : [];
   const isImageMedia = (entry) =>
     entry.type ? String(entry.type).startsWith("image/") : /\.(png|jpe?g|gif|webp|svg)$/i.test(entry.url);
+  const isVideoMedia = (entry) =>
+    entry.type ? String(entry.type).startsWith("video/") : /\.(mp4|webm)$/i.test(entry.url);
   const mediaImages = mediaEntries.filter(isImageMedia);
-  const mediaFiles = mediaEntries.filter((entry) => !isImageMedia(entry));
-  const primaryImage = image || mediaImages[0]?.url || null;
-  const imageSrc = primaryImage ? resolveApiUrl(primaryImage.replace(/^\/api(?=\/)/, "")) : null;
-
+  const mediaVideos = mediaEntries.filter(isVideoMedia);
+  const mediaFiles = mediaEntries.filter((entry) => !isImageMedia(entry) && !isVideoMedia(entry));
+  const primaryImage = mediaImages[0]?.url || (
+    image && (isImageMedia({ url: image }) || mediaEntries.length === 0) ? image : null
+  );
   // All viewable photos on this post (used by the lightbox). These are the
   // actual image entries, resolved to absolute URLs that `<img>` can render.
   // A legacy single `image` (not present in media) is included so old photo
   // posts also open in the viewer.
   const lightboxPhotos = (() => {
-    const fromMedia = mediaImages.map((entry) => resolveApiUrl(entry.url.replace(/^\/api(?=\/)/, "")));
-    const hasLegacyImage = primaryImage && !mediaImages.some((entry) => {
-      const resolved = resolveApiUrl(entry.url.replace(/^\/api(?=\/)/, ""));
-      return resolved === (primaryImage && resolveApiUrl(primaryImage.replace(/^\/api(?=\/)/, "")));
-    });
+    const fromMedia = mediaImages.map((entry) => entry.url);
+    const hasLegacyImage = primaryImage && !mediaImages.some((entry) => entry.url === primaryImage);
     if (hasLegacyImage && primaryImage) {
-      return [...fromMedia, resolveApiUrl(primaryImage.replace(/^\/api(?=\/)/, ""))];
+      return [...fromMedia, primaryImage];
     }
     return fromMedia;
   })();
@@ -394,7 +384,7 @@ export default function PostCard({ post = {}, onPostUpdated, onPostDeleted }) {
                 <span className="post-card-author" style={{ fontWeight: "600" }}>{displayName}</span>
                 {isVerified && <VerifiedBadge size="small" />}
               </div>
-              <div className="post-card-time">{formatTimestamp(createdAt)}</div>
+              <div className="post-card-time">{formatRelativeTime(createdAt)}</div>
             </div>
           </div>
 
@@ -438,30 +428,30 @@ export default function PostCard({ post = {}, onPostUpdated, onPostDeleted }) {
               gridTemplateColumns: mediaEntries.length === 2 ? "1fr 1fr" : "1fr 1fr",
               gap: "2px",
             }}
-            aria-label="Post photos"
+            aria-label="Post media"
           >
             {mediaEntries.map((entry, index) =>
               isImageMedia(entry) ? (
-                <img
+                <PostImage
                   key={`${id}-media-${index}`}
-                  src={resolveApiUrl(entry.url.replace(/^\/api(?=\/)/, ""))}
+                  src={entry.url}
                   alt={`post photo ${index + 1}`}
-                  style={{
+                  style={{ width: "100%", height: "180px" }}
+                  imageStyle={{
                     width: "100%",
                     height: "180px",
                     objectFit: "cover",
                     display: "block",
                     cursor: "pointer",
                   }}
-                  onClick={() => setLightboxIndex(index)}
-                  onError={(event) => {
-                    if (!event.currentTarget.dataset.fallbackTried) {
-                      event.currentTarget.dataset.fallbackTried = "true";
-                      event.currentTarget.src = entry.url;
-                      return;
-                    }
-                    event.currentTarget.style.display = "none";
-                  }}
+                  onClick={() => setLightboxIndex(mediaImages.findIndex((photo) => photo.url === entry.url))}
+                />
+              ) : isVideoMedia(entry) ? (
+                <PostVideo
+                  key={`${id}-media-${index}`}
+                  videoUrl={entry.url}
+                  token={token}
+                  style={{ gridColumn: "1 / -1" }}
                 />
               ) : (
                 <button
@@ -494,26 +484,22 @@ export default function PostCard({ post = {}, onPostUpdated, onPostDeleted }) {
 
         {mediaEntries.length <= 1 && mediaFiles.map((entry, index) => renderFileChip(entry, index))}
 
+        {mediaEntries.length === 1 && mediaVideos.map((entry, index) => (
+          <PostVideo
+            key={`${id}-video-${index}`}
+            videoUrl={entry.url}
+            token={token}
+          />
+        ))}
+
         {mediaEntries.length <= 1 && primaryImage && (
-          <img
-            src={imageSrc}
+          <PostImage
+            src={primaryImage}
+            fallbackSrc={image !== primaryImage ? image : null}
             alt="post"
-            style={{
-              width: "100%",
-              maxHeight: "550px",
-              objectFit: "cover",
-              display: "block",
-              cursor: "pointer",
-            }}
+            style={{ width: "100%" }}
+            imageStyle={{ width: "100%", maxHeight: "550px", objectFit: "cover", display: "block", cursor: "pointer" }}
             onClick={() => setLightboxIndex(0)}
-            onError={(event) => {
-              if (!event.currentTarget.dataset.fallbackTried) {
-                event.currentTarget.dataset.fallbackTried = "true";
-                event.currentTarget.src = image;
-                return;
-              }
-              event.currentTarget.style.display = "none";
-            }}
           />
         )}
 

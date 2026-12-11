@@ -3,6 +3,7 @@ import { useAuth } from '../context/useAuth'
 import { apiRequest, resolveApiUrl } from '../lib/api'
 import { invalidateVerifiedAuthorsCache } from '../lib/useVerifiedAuthors'
 import LoadingState from '../components/LoadingState'
+import PostVideo from '../components/PostVideo'
 import VerifiedBadge from '../components/VerifiedBadge'
 import { FaStar } from 'react-icons/fa'
 import './Admin.css'
@@ -759,14 +760,7 @@ export default function Admin() {
   }
 
   const getPostFileCount = (post) => {
-    const mediaEntries = Array.isArray(post?.media) ? post.media : []
-    if (mediaEntries.length === 0) return 0
-
-    return mediaEntries.filter((item) => {
-      const type = typeof item === 'string' ? '' : item?.type || ''
-      const url = typeof item === 'string' ? item : item?.url || ''
-      return !(type.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(url))
-    }).length
+    return getPostFiles(post).length
   }
 
   const getPostCommentCount = (post) => {
@@ -818,12 +812,20 @@ export default function Admin() {
     })
   }
 
+  const isPostVideo = (entry) => {
+    const type = String(entry.type || '').toLowerCase()
+    return type.startsWith('video/') || /\.(mp4|webm)$/i.test(entry.url)
+  }
+
+  const getPostVideos = (post) => getPostMediaEntries(post).filter(isPostVideo)
+
   const getPostFiles = (post) => {
     const entries = getPostMediaEntries(post)
     return entries.filter((entry) => {
       const type = String(entry.type || '').toLowerCase()
       const lowerUrl = String(entry.url || '').toLowerCase()
-      return !type.startsWith('image/') && !/\.(png|jpe?g|gif|webp|svg|bmp|avif|heic|heif)$/i.test(lowerUrl)
+      const isImage = type.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|bmp|avif|heic|heif)$/i.test(lowerUrl)
+      return !isImage && !isPostVideo(entry)
     })
   }
 
@@ -1400,6 +1402,23 @@ export default function Admin() {
                     </div>
 
                     <div className="admin-post-detail-card">
+                      <p className="admin-eyebrow">VIDEOS</p>
+                      <div className="admin-post-detail-stat">{getPostVideos(resolvedSelectedPost).length} videos</div>
+                      {getPostVideos(resolvedSelectedPost).length > 0 ? (
+                        getPostVideos(resolvedSelectedPost).map((item, index) => (
+                          <PostVideo
+                            key={`${resolvedSelectedPost.id}-admin-video-${index}`}
+                            videoUrl={item.url}
+                            token={token}
+                            style={{ marginTop: '8px' }}
+                          />
+                        ))
+                      ) : (
+                        <p className="admin-post-detail-empty">No videos attached.</p>
+                      )}
+                    </div>
+
+                    <div className="admin-post-detail-card">
                       <p className="admin-eyebrow">FILES</p>
                       <div className="admin-post-detail-stat">{getPostFileCount(resolvedSelectedPost)} files</div>
                       {getPostFiles(resolvedSelectedPost).length > 0 ? (
@@ -1552,11 +1571,23 @@ export default function Admin() {
                             onError={(event) => { event.currentTarget.style.display = 'none' }}
                           />
                         ) : null}
+                        {getPostVideos(post).map((item, index) => (
+                          <PostVideo
+                            key={`${post.id}-admin-video-${index}`}
+                            videoUrl={item.url}
+                            token={token}
+                            style={{ marginTop: '10px', maxWidth: '480px' }}
+                          />
+                        ))}
 
                         <div className="admin-post-stats-grid" aria-label="Post management metadata">
                           <div className="admin-post-stat">
                             <span className="admin-post-stat-label">Photos</span>
                             <strong>{photoCount}</strong>
+                          </div>
+                          <div className="admin-post-stat">
+                            <span className="admin-post-stat-label">Videos</span>
+                            <strong>{getPostVideos(post).length}</strong>
                           </div>
                           <div className="admin-post-stat">
                             <span className="admin-post-stat-label">Files</span>
