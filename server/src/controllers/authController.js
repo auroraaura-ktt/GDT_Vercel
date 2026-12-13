@@ -3,13 +3,18 @@ import jwt from 'jsonwebtoken'
 import { randomInt, randomUUID } from 'node:crypto'
 
 import { env } from '../config/env.js'
-import { normalizeEmail, isPageAccountEmail, isValidRegistrationEmail } from '../utils/accountAccess.js'
+import {
+  normalizeEmail,
+  isPageAccountEmail,
+  isValidRegistrationEmail,
+} from '../utils/accountAccess.js'
 import { sendVerificationEmail, sendEmail } from '../utils/emailService.js'
 import { createPageRecord, getPageRecordByOwner as getPageRecordByOwnerFromPersistence } from '../utils/pagePersistence.js'
 import { persistUserToMongo, getUserFromMongo } from '../utils/userPersistence.js'
 import { buildPageAccountPayload } from '../utils/authAccountHelpers.js'
 import { pendingRegistrationStore } from '../utils/pendingRegistrations.js'
 import { getCanonicalClientOrigin } from '../utils/clientOrigins.js'
+import { getRegistrationSettingsFromMongo } from '../utils/registrationPersistence.js'
 
 const verificationTtlMs = 15 * 60 * 1000
 const verificationResendCooldownMs = 3 * 60 * 1000
@@ -36,7 +41,13 @@ function serializeUser(record) {
     username: user.username,
     email: user.email,
     role: user.role,
+    fullName: user.fullName || '',
+    studentId: user.studentId || '',
+    rejectionReason: user.rejectionReason || '',
     createdAt: user.createdAt,
+    accountStatus: user.accountStatus || 'ACTIVE',
+    reviewStatus: user.reviewStatus || 'APPROVED',
+    registrationMethod: user.registrationMethod || 'OTP',
   }
 }
 
@@ -178,13 +189,31 @@ export async function sendInvitations(req, res) {
     return res.status(400).json({ message: 'Provide valid email addresses.' })
   }
 
+  let allowedEmailDomain = '@miit.edu.mm'
+  let allowAllDomains = false
+  try {
+    const settings = await getRegistrationSettingsFromMongo()
+    allowedEmailDomain = settings?.allowedEmailDomain || allowedEmailDomain
+    allowAllDomains = settings?.allowAllDomains === true
+  } catch (error) {
+    console.error('Registration settings retrieval failed:', error.message)
+    return res.status(503).json({
+      message: 'Registration settings could not be verified',
+    })
+  }
+
   const uniqueEmails = [...new Set(allEmails)]
   const invited = []
   const failed = []
 
   for (const email of uniqueEmails) {
-    if (!isValidRegistrationEmail(email)) {
-      failed.push({ email, reason: 'Invalid MIIT email address' })
+    if (!isValidRegistrationEmail(email, allowedEmailDomain, allowAllDomains)) {
+      failed.push({
+        email,
+        reason: allowAllDomains
+          ? 'Invalid email address'
+          : `Invalid university email address for ${allowedEmailDomain}`,
+      })
       continue
     }
 
@@ -208,7 +237,26 @@ export async function sendInvitations(req, res) {
   })
 }
 
-export async function registerUser(req, res) {
+export async function registerUser(req, res, deps = {}) {
+  let registrationSettings = null
+
+  try {
+    const getSettings = deps.getSettings || getRegistrationSettingsFromMongo
+    registrationSettings = await getSettings()
+
+    if (registrationSettings.method1Enabled !== true) {
+      return res.status(403).json({
+        message: 'Verification-code registration is currently closed.',
+        code: 'REGISTRATION_METHOD_CLOSED',
+      })
+    }
+  } catch (error) {
+    console.error('Registration settings retrieval failed:', error.message)
+    return res.status(503).json({
+      message: 'Registration availability could not be verified',
+    })
+  }
+
   const { username, email, password } = req.body || {}
   const trimmedUsername = username?.trim()
   const normalizedEmail = normalizeEmail(email)
@@ -219,9 +267,19 @@ export async function registerUser(req, res) {
     })
   }
 
-  if (!isValidRegistrationEmail(normalizedEmail)) {
+  if (!isValidRegistrationEmail(
+    normalizedEmail,
+    registrationSettings.allowedEmailDomain,
+    registrationSettings.allowAllDomains
+  )) {
+    if (registrationSettings.allowAllDomains === true) {
+      return res.status(400).json({
+        message: 'Enter a valid email address.',
+      })
+    }
+
     return res.status(400).json({
-      message: 'Only @miit.edu.mm email addresses are allowed for registration.',
+      message: `Only ${registrationSettings.allowedEmailDomain || '@miit.edu.mm'} email addresses are allowed for registration.`,
     })
   }
 
@@ -494,6 +552,9 @@ export async function verifyUser(req, res) {
       passwordHash: pendingRegistration.passwordHash,
       role: 'user',
       verified: true,
+      accountStatus: 'ACTIVE',
+      reviewStatus: 'APPROVED',
+      registrationMethod: 'OTP',
       createdAt: pendingRegistration.createdAt,
     }
 
@@ -521,6 +582,12 @@ export async function buildLoginResponseUser(
     username: user.username,
     email: user.email,
     role: user.role,
+    fullName: user.fullName || '',
+    studentId: user.studentId || '',
+    rejectionReason: user.rejectionReason || '',
+    accountStatus: user.accountStatus || 'ACTIVE',
+    reviewStatus: user.reviewStatus || 'APPROVED',
+    registrationMethod: user.registrationMethod || 'OTP',
   }
 
   if (user.role === 'page') {
@@ -584,6 +651,8 @@ export async function loginUser(req, res) {
         role: foundUser.role,
         username: foundUser.username,
         email: foundUser.email,
+        accountStatus: foundUser.accountStatus || 'ACTIVE',
+        reviewStatus: foundUser.reviewStatus || 'APPROVED',
       },
       env.jwtSecret,
       { expiresIn: '7d' }

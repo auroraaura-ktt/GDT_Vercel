@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 
 import { useAuth } from '../context/useAuth'
+import UniversityRegistrationForm from '../components/UniversityRegistrationForm'
+import { apiRequest } from '../lib/api'
 import '../styles/AuthDesign.css'
 
 export default function Register() {
@@ -9,10 +11,50 @@ export default function Register() {
   const location = useLocation()
   const { register } = useAuth()
   const initialEmailFromQuery = new URLSearchParams(location.search).get('email') ?? ''
+  const requestedMethod = new URLSearchParams(location.search).get('method')
   const [form, setForm] = useState({ username: '', email: initialEmailFromQuery, password: '' })
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [emailValidationMessage, setEmailValidationMessage] = useState('')
+  const [method, setMethod] = useState('method1')
+  const [availability, setAvailability] = useState(null)
+  const [availabilityLoading, setAvailabilityLoading] = useState(true)
+  const [availabilityError, setAvailabilityError] = useState('')
+
+  useEffect(() => {
+    let active = true
+
+    apiRequest('/auth/registration-options')
+      .then((data) => {
+        if (!active) return
+        const methods = data.methods || {}
+        setAvailability(methods)
+        const preferredMethod = requestedMethod === 'method2' ? 'method2' : 'method1'
+        const preferredEnabled = preferredMethod === 'method2'
+          ? methods.method2Enabled
+          : methods.method1Enabled
+
+        setMethod(
+          preferredEnabled
+            ? preferredMethod
+            : methods.method1Enabled
+              ? 'method1'
+              : 'method2'
+        )
+      })
+      .catch((err) => {
+        if (!active) return
+        setAvailabilityError(err.message || 'Registration availability could not be loaded.')
+        setAvailability({ method1Enabled: false, method2Enabled: false })
+      })
+      .finally(() => {
+        if (active) setAvailabilityLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [requestedMethod])
 
   const handleBack = () => {
     if (window.history.length > 1) {
@@ -49,14 +91,25 @@ export default function Register() {
 
   const validateEmail = (value) => {
     const normalizedEmail = value.trim().toLowerCase()
+    const allowAllDomains = availability?.allowAllDomains === true
+    const allowedDomain = String(availability?.allowedEmailDomain || '@miit.edu.mm')
+      .trim()
+      .toLowerCase()
+      .replace(/^@/, '')
 
     if (!normalizedEmail) {
       return ''
     }
 
-    return normalizedEmail.endsWith('@miit.edu.mm')
+    if (allowAllDomains) {
+      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)
+        ? ''
+        : 'Enter a valid email address.'
+    }
+
+    return normalizedEmail.endsWith(`@${allowedDomain}`)
       ? ''
-      : 'Only @miit.edu.mm email addresses are allowed for registration.'
+      : `Only @${allowedDomain} email addresses are allowed for registration.`
   }
 
   async function handleSubmit(event) {
@@ -120,6 +173,44 @@ export default function Register() {
             Join MiitVerse as a user account.
           </p>
 
+          {availabilityLoading && (
+            <p style={{ textAlign: 'center', color: '#8892b0' }}>Loading registration options...</p>
+          )}
+
+          {!availabilityLoading && availabilityError && (
+            <p style={{ color: '#ff6b6b', textAlign: 'center', marginBottom: '16px' }}>{availabilityError}</p>
+          )}
+
+          {!availabilityLoading && availability &&
+            (availability.method1Enabled || availability.method2Enabled) && (
+              <div className="input-group registration-methods">
+                <label htmlFor="registration-method">Registration Method</label>
+                <select
+                  id="registration-method"
+                  value={method}
+                  onChange={(event) => {
+                    setMethod(event.target.value)
+                    setError('')
+                  }}
+                  disabled={loading}
+                >
+                  {availability.method1Enabled && (
+                    <option value="method1">Register Using Verification Code</option>
+                  )}
+                  {availability.method2Enabled && (
+                    <option value="method2">Register Using University Identity Approval</option>
+                  )}
+                </select>
+              </div>
+            )}
+
+          {!availabilityLoading && availability && !availability.method1Enabled && !availability.method2Enabled && (
+            <p style={{ color: '#ff6b6b', textAlign: 'center' }}>
+              Registration is currently closed. Please check again later.
+            </p>
+          )}
+
+          {method === 'method1' && availability?.method1Enabled && (
           <form onSubmit={handleSubmit}>
             <div className="input-group">
               <label>Username</label>
@@ -200,6 +291,14 @@ export default function Register() {
               {loading ? 'Creating account...' : 'Register'}
             </button>
           </form>
+          )}
+
+          {method === 'method2' && availability?.method2Enabled && (
+            <UniversityRegistrationForm
+              allowedEmailDomain={availability.allowedEmailDomain}
+              allowAllDomains={availability.allowAllDomains}
+            />
+          )}
 
           <p className="toggle-text">
             Already have an account? <Link to="/login" style={{ color: '#64ffda', textDecoration: 'none', fontWeight: '600' }}>Login</Link>

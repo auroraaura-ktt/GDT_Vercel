@@ -12,6 +12,7 @@ import Login from '../pages/Login'
 import PageDashboard from '../pages/PageDashboard'
 import Profile from '../pages/Profile'
 import Register from '../pages/Register'
+import Restricted from '../pages/Restricted'
 import Verify from '../pages/Verify'
 
 export default function AppRoutes() {
@@ -47,6 +48,7 @@ export default function AppRoutes() {
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
       <Route path="/verify" element={<Verify />} />
+      <Route path="/restricted" element={<Restricted />} />
       <Route
         path="/page/:slug"
         element={(

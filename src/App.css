@@ -183,6 +183,7 @@ body::-webkit-scrollbar {
   text-decoration: none;
 }
 
+
 .auth-page,
 .admin-page {
   min-height: 100vh;

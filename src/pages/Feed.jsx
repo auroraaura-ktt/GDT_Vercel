@@ -12,6 +12,7 @@ import { apiRequest } from "../lib/api"
 
 export default function Feed() {
   const { user, ready } = useAuth()
+  const isPendingReview = user?.reviewStatus === 'PENDING'
   const verifiedAuthors = useVerifiedAuthors()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [darkMode, setDarkMode] = useState(false)
@@ -425,7 +426,26 @@ export default function Feed() {
           </div>
         </section>
 
-        <CreatePost onAddPost={handleAddPost} onRefresh={loadFeedData} isRefreshing={isLoading} />
+        {isPendingReview && (
+          <section style={{
+            margin: '16px',
+            padding: '16px',
+            borderRadius: '12px',
+            border: '1px solid #f4b400',
+            background: 'rgba(244, 180, 0, 0.12)',
+            color: '#5a4300',
+          }}>
+            <strong>University Identity Under Review</strong>
+            <p style={{ margin: '8px 0 0' }}>
+              Your account can read the feed while your university identity application is reviewed.
+              Publishing and other account actions are temporarily unavailable.
+            </p>
+          </section>
+        )}
+
+        {!isPendingReview && (
+          <CreatePost onAddPost={handleAddPost} onRefresh={loadFeedData} isRefreshing={isLoading} />
+        )}
 
         <div className="tabs" role="tablist" aria-label="Feed type">
           <button

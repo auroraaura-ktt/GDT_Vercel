@@ -2,12 +2,13 @@ import { Router } from 'express';
 
 import { authMiddleware } from '../middleware/authMiddleware.js';
 import { requireRole } from '../middleware/roleMiddleware.js';
+import { requireApprovedAccount } from '../middleware/accountAccessMiddleware.js';
 import { createFeedback, deleteFeedbackById, listFeedback } from '../utils/feedbackStore.js';
 
 const router = Router();
 
 // Submit feedback from any authenticated user
-router.post('/', authMiddleware, async (req, res) => {
+router.post('/', authMiddleware, requireApprovedAccount, async (req, res) => {
   const { rating, message } = req.body || {};
 
   try {

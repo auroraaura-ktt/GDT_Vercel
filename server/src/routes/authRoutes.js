@@ -5,6 +5,15 @@ import { createPageRecord, getPageRecordBySlug, getPageRecordByOwner, listPageRe
 import { listPageUsersFromMongo } from '../utils/userPersistence.js'
 import { authMiddleware } from '../middleware/authMiddleware.js'
 import { requireRole } from '../middleware/roleMiddleware.js'
+import {
+  getRegistrationOptions,
+  getRegistrationSettings,
+  listRegistrationApplications,
+  listRegistrationAudit,
+  registerUniversityIdentity,
+  reviewRegistrationApplication,
+  updateRegistrationSettings,
+} from '../controllers/registrationController.js'
 
 const router = Router()
 
@@ -16,6 +25,18 @@ router.get('/', (req, res) => {
 })
 
 router.post('/register', registerUser)
+router.post('/register-university', registerUniversityIdentity)
+router.get('/registration-options', getRegistrationOptions)
+router.get('/registration-settings', authMiddleware, requireRole('admin'), getRegistrationSettings)
+router.patch('/registration-settings', authMiddleware, requireRole('admin'), updateRegistrationSettings)
+router.get('/registration-applications', authMiddleware, requireRole('admin'), listRegistrationApplications)
+router.patch(
+  '/registration-applications/:id/review',
+  authMiddleware,
+  requireRole('admin'),
+  reviewRegistrationApplication
+)
+router.get('/registration-audit', authMiddleware, requireRole('admin'), listRegistrationAudit)
 router.get('/pages', authMiddleware, requireRole('admin'), async (req, res) => {
   try {
     const pages = await listPageRecords()

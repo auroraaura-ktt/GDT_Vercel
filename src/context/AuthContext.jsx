@@ -68,17 +68,20 @@ export function AuthProvider({ children }) {
     }
   };
 
-  useEffect(() => {
-    loadCurrentUser();
-  }, [auth?.token]);
-
   // When an admin changes a user's blue mark, the shared verified-accounts
   // cache is invalidated (same tab event + cross-tab localStorage signal).
   // Re-fetch the signed-in profile so `user.verified` always reflects the
   // author's CURRENT account state, keeping the badge on the user's own posts
   // in sync immediately (no manual browser refresh).
   const loadCurrentUserRef = useRef(loadCurrentUser);
-  loadCurrentUserRef.current = loadCurrentUser;
+
+  useEffect(() => {
+    loadCurrentUserRef.current = loadCurrentUser;
+  }, [loadCurrentUser]);
+
+  useEffect(() => {
+    loadCurrentUserRef.current();
+  }, [auth?.token]);
 
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
@@ -126,6 +129,26 @@ export function AuthProvider({ children }) {
       method: "POST",
       body: JSON.stringify(payload),
     });
+
+    return data;
+  };
+
+  const registerUniversityIdentity = async (payload) => {
+    const data = await apiRequest("/auth/register-university", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+
+    const nextAuth = {
+      token: data.token,
+      user: data.user,
+    };
+
+    setAuth(nextAuth);
+
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("miitverse-auth", JSON.stringify(nextAuth));
+    }
 
     return data;
   };
@@ -199,6 +222,7 @@ export function AuthProvider({ children }) {
       loadCurrentUser,
       login,
       register,
+      registerUniversityIdentity,
       logout,
       updateProfile,
       updateAvatar,

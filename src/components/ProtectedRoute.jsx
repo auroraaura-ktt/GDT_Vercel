@@ -20,7 +20,9 @@ export default function ProtectedRoute({ children, roles, redirectTo }) {
     if (!roles.includes(user?.role)) {
       return <Navigate to={destination} replace />
     }
-  } else if (!canAccessUserApp(user?.role)) {
+  } else if (user?.reviewStatus === 'REJECTED') {
+    return <Navigate to="/restricted" replace state={{ from: location }} />
+  } else if (!canAccessUserApp(user?.role, user?.reviewStatus)) {
     return <Navigate to="/admin-login" replace state={{ from: location }} />
   }
 

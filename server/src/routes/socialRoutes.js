@@ -3,6 +3,10 @@ import multer from 'multer';
 import jwt from 'jsonwebtoken';
 
 import { authMiddleware } from '../middleware/authMiddleware.js';
+import {
+  requireAccountReadAccess,
+  requireApprovedAccount,
+} from '../middleware/accountAccessMiddleware.js';
 import { requireRole } from '../middleware/roleMiddleware.js';
 import { env } from '../config/env.js';
 import {
@@ -161,7 +165,7 @@ async function enrichPostAuthors(posts = []) {
   }))
 }
 
-router.post('/uploads', authMiddleware, upload.single('image'), async (req, res) => {
+router.post('/uploads', authMiddleware, requireApprovedAccount, upload.single('image'), async (req, res) => {
   const file = req.file;
   if (!file) {
     return res.status(400).json({ message: 'No image file provided' });
@@ -284,7 +288,7 @@ async function sendVideoResponse(req, res, postId, next) {
   }
 }
 
-router.get('/videos/:postId/playback', authMiddleware, async (req, res, next) => {
+router.get('/videos/:postId/playback', authMiddleware, requireAccountReadAccess, async (req, res, next) => {
   try {
     const access = await findVisibleVideoPost(req.user, req.params.postId)
     if (!access) {
@@ -332,7 +336,7 @@ router.get('/videos/:postId/stream', async (req, res, next) => {
   }
 })
 
-router.get('/videos/:postId', authMiddleware, async (req, res, next) => {
+router.get('/videos/:postId', authMiddleware, requireAccountReadAccess, async (req, res, next) => {
   try {
     const access = await findVisibleVideoPost(req.user, req.params.postId)
     if (!access) {
@@ -348,7 +352,7 @@ router.get('/videos/:postId', authMiddleware, async (req, res, next) => {
 // requests (no/invalid token -> 401, not allowed to view the source post -> 403)
 // never receive the file bytes. The storage key is sanitized to prevent path
 // traversal and no server filesystem path is ever revealed.
-router.get('/download/:fileName', authMiddleware, async (req, res, next) => {
+router.get('/download/:fileName', authMiddleware, requireAccountReadAccess, async (req, res, next) => {
   try {
     const fileName = String(req.params.fileName || '').split('/').pop()
     const allowed = await canUserAccessFile(req.user, fileName)
@@ -375,7 +379,7 @@ router.get('/download/:fileName', authMiddleware, async (req, res, next) => {
   }
 });
 
-router.get('/verified-authors', authMiddleware, async (req, res) => {
+router.get('/verified-authors', authMiddleware, requireAccountReadAccess, async (req, res) => {
   try {
     const ids = await listVerifiedUserIds();
     // Page accounts carry their own blue mark on the page record (not the user
@@ -402,7 +406,7 @@ router.get('/verified-authors', authMiddleware, async (req, res) => {
   }
 });
 
-router.get('/posts', authMiddleware, async (req, res) => {
+router.get('/posts', authMiddleware, requireAccountReadAccess, async (req, res) => {
   const { userId, cursor: rawCursor } = req.query || {}
   const limit = Math.min(50, Math.max(1, Number(req.query?.limit) || 8))
   let cursor = null
@@ -500,7 +504,7 @@ router.get('/posts', authMiddleware, async (req, res) => {
   res.json({ posts: enrichedPosts, hasMore, nextCursor });
 });
 
-router.post('/posts', authMiddleware, upload.fields([
+router.post('/posts', authMiddleware, requireApprovedAccount, upload.fields([
   { name: 'image', maxCount: 1 },   // existing single-photo clients
   { name: 'images', maxCount: 10 }, // new multiple-photo clients
 ]), async (req, res) => {
@@ -667,7 +671,7 @@ router.post('/posts', authMiddleware, upload.fields([
   }
 });
 
-router.post('/posts/:id/likes', authMiddleware, async (req, res, next) => {
+router.post('/posts/:id/likes', authMiddleware, requireApprovedAccount, async (req, res, next) => {
   const account = {
     id: req.user.id,
     username: req.user.username,
@@ -692,7 +696,7 @@ router.post('/posts/:id/likes', authMiddleware, async (req, res, next) => {
   res.json(result)
 })
 
-router.post('/posts/:id/comments', authMiddleware, async (req, res, next) => {
+router.post('/posts/:id/comments', authMiddleware, requireApprovedAccount, async (req, res, next) => {
   const content = String(req.body?.content || '').trim()
   if (!content) return res.status(400).json({ message: 'Comment cannot be empty' })
   if (content.length > 500) return res.status(400).json({ message: 'Comment must be 500 characters or fewer' })
@@ -718,7 +722,7 @@ router.post('/posts/:id/comments', authMiddleware, async (req, res, next) => {
   return res.status(201).json(result)
 })
 
-router.post('/posts/:id/reports', authMiddleware, async (req, res) => {
+router.post('/posts/:id/reports', authMiddleware, requireApprovedAccount, async (req, res) => {
   const post = await findSocialPost(req.params.id)
   if (!post) return res.status(404).json({ message: 'Post not found' });
 
@@ -783,7 +787,7 @@ function isImageLike(url, type) {
 // ADD existing/new images and files independently, but removal is matched
 // strictly against THIS post's own stored media entries, so supplying another
 // post's media id or an arbitrary file name can never delete unrelated media.
-router.patch('/posts/:id', authMiddleware, upload.fields([
+router.patch('/posts/:id', authMiddleware, requireApprovedAccount, upload.fields([
   { name: 'image', maxCount: 1 },
   { name: 'images', maxCount: 10 },
 ]), async (req, res, next) => {
@@ -907,7 +911,7 @@ router.patch('/posts/:id', authMiddleware, upload.fields([
   }
 })
 
-router.delete('/posts/:id', authMiddleware, async (req, res, next) => {
+router.delete('/posts/:id', authMiddleware, requireApprovedAccount, async (req, res, next) => {
   try {
     const post = await findOwnedPost(req, req.params.id)
     if (!post) return res.status(403).json({ message: 'You can only delete your own posts.' })
@@ -1027,11 +1031,11 @@ router.patch('/posts/:id', authMiddleware, requireRole('admin'), async (req, res
   res.json({ post: updated })
 })
 
-router.get('/follows', authMiddleware, (req, res) => {
+router.get('/follows', authMiddleware, requireAccountReadAccess, (req, res) => {
   res.json({ following: getSocialFollows(req.user.id) });
 });
 
-router.post('/follows', authMiddleware, (req, res) => {
+router.post('/follows', authMiddleware, requireApprovedAccount, (req, res) => {
   const { targetUser } = req.body || {};
   const currentFollowing = getSocialFollows(req.user.id);
   const nextFollowing = currentFollowing.some((entry) => (entry?.id ?? entry?.userId ?? entry?.username) === (targetUser?.id ?? targetUser?.userId ?? targetUser?.username))

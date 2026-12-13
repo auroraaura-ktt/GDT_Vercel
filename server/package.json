@@ -12,7 +12,8 @@
     "seed-sample-users": "node src/scripts/seedUser.js --count=120",
     "export-users": "node src/scripts/exportUsersJson.js",
     "seed-social-posts": "node src/scripts/seedSocialPosts.js",
-    "migrate:video-posts": "node src/scripts/migrateVideoPosts.js"
+    "migrate:video-posts": "node src/scripts/migrateVideoPosts.js",
+    "migrate:registration-review": "node src/scripts/migrateRegistrationReview.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

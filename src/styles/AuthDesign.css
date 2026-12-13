@@ -206,6 +206,25 @@ html, body, #root {
   cursor: not-allowed;
 }
 
+.registration-methods {
+  margin-bottom: 24px;
+}
+
+.registration-methods select {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid rgba(100, 255, 218, 0.35);
+  border-radius: 10px;
+  background: #10244a;
+  color: #64ffda;
+  cursor: pointer;
+}
+
+.registration-methods select:focus {
+  outline: none;
+  border-color: #64ffda;
+}
+
 .toggle-text {
   margin-top: 16px;
   font-size: 14px;

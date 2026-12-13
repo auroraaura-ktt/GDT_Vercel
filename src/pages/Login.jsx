@@ -32,7 +32,12 @@ export default function Login() {
       const data = await login(form)
       const user = data.user
 
-      if (!canAccessUserApp(user.role)) {
+      if (user.reviewStatus === 'REJECTED') {
+        navigate('/restricted', { replace: true })
+        return
+      }
+
+      if (!canAccessUserApp(user.role, user.reviewStatus)) {
         setError('This account is not allowed to access the regular user area.')
         return
       }

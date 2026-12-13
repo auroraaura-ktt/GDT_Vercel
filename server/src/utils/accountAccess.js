@@ -2,9 +2,32 @@ export function normalizeEmail(email) {
   return email?.trim().toLowerCase() || ''
 }
 
-export function isValidRegistrationEmail(email) {
+export function normalizeRegistrationDomain(domain) {
+  const normalizedDomain = String(domain || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^@/, '')
+
+  if (!normalizedDomain) {
+    return '@miit.edu.mm'
+  }
+
+  return `@${normalizedDomain}`
+}
+
+export function isValidRegistrationEmail(
+  email,
+  allowedDomain = '@miit.edu.mm',
+  allowAllDomains = false
+) {
   const normalizedEmail = normalizeEmail(email)
-  return Boolean(normalizedEmail) && normalizedEmail.endsWith('@miit.edu.mm')
+
+  if (allowAllDomains) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)
+  }
+
+  const normalizedDomain = normalizeRegistrationDomain(allowedDomain)
+  return Boolean(normalizedEmail) && normalizedEmail.endsWith(normalizedDomain)
 }
 
 export function isPageAccountEmail(email) {

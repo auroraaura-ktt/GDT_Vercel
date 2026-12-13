@@ -5,6 +5,7 @@ import { invalidateVerifiedAuthorsCache } from '../lib/useVerifiedAuthors'
 import LoadingState from '../components/LoadingState'
 import PostVideo from '../components/PostVideo'
 import VerifiedBadge from '../components/VerifiedBadge'
+import RegistrationAdmin from '../components/RegistrationAdmin'
 import { FaStar } from 'react-icons/fa'
 import './Admin.css'
 
@@ -52,6 +53,8 @@ export default function Admin() {
   const [loadingPosts, setLoadingPosts] = useState(false)
   const [postsLoadError, setPostsLoadError] = useState('')
   const [postsFilter, setPostsFilter] = useState('all') // all | user | page | suspended
+  const [postsSearchTerm, setPostsSearchTerm] = useState('')
+  const [postsCategory, setPostsCategory] = useState('posts') // posts | author-counts
   const [reportRows, setReportRows] = useState([])
   const [loadingReports, setLoadingReports] = useState(false)
   const [expandedReportId, setExpandedReportId] = useState(null)
@@ -86,7 +89,12 @@ export default function Admin() {
     }
   }, [token])
 
-  const [usersTab, setUsersTab] = useState('regular') // regular | admin
+  const [usersTab, setUsersTab] = useState('regular') // regular | pending | admin
+  const [userSearchTerm, setUserSearchTerm] = useState('')
+  const [pendingApplications, setPendingApplications] = useState([])
+  const [loadingPendingApplications, setLoadingPendingApplications] = useState(false)
+  const [pendingApplicationReasons, setPendingApplicationReasons] = useState({})
+  const [reviewingPendingApplicationId, setReviewingPendingApplicationId] = useState('')
   const [updatingVerified, setUpdatingVerified] = useState(false)
   const [verifyingUserId, setVerifyingUserId] = useState(null)
   const [updatingPageVerified, setUpdatingPageVerified] = useState(null)
@@ -110,6 +118,53 @@ export default function Admin() {
       setLoadingUsers(false)
     }
   }, [token])
+
+  const loadPendingApplications = useCallback(async () => {
+    setLoadingPendingApplications(true)
+    try {
+      const data = await apiRequest('/auth/registration-applications?status=PENDING', {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      setPendingApplications(data.applications || [])
+    } catch (err) {
+      setUserActionMessage({ type: 'error', text: err.message || 'Failed to load pending users' })
+      setPendingApplications([])
+    } finally {
+      setLoadingPendingApplications(false)
+    }
+  }, [token])
+
+  const reviewPendingApplication = async (applicationId, reviewStatus) => {
+    setReviewingPendingApplicationId(applicationId)
+    setUserActionMessage({ type: '', text: '' })
+
+    try {
+      const data = await apiRequest(
+        `/auth/registration-applications/${encodeURIComponent(applicationId)}/review`,
+        {
+          method: 'PATCH',
+          headers: { Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            reviewStatus,
+            reason: pendingApplicationReasons[applicationId] || '',
+          }),
+        }
+      )
+      setPendingApplications((current) =>
+        current.filter((application) => application.id !== applicationId)
+      )
+      setUserActionMessage({ type: 'success', text: data.message })
+      await loadPendingApplications()
+      await loadUsers()
+    } catch (err) {
+      setUserActionMessage({
+        type: 'error',
+        text: err.message || 'Failed to review pending user',
+      })
+    } finally {
+      setReviewingPendingApplicationId('')
+    }
+  }
 
   const loadPages = useCallback(async ({ reportError = true } = {}) => {
     setLoadingPages(true)
@@ -855,8 +910,79 @@ export default function Admin() {
   }
 
   const newestUsers = users.slice(0, 6)
-  const regularUsers = users.filter((userItem) => userItem.role !== 'admin')
+  const regularUsers = users.filter(
+    (userItem) => userItem.role !== 'admin' && userItem.reviewStatus !== 'PENDING'
+  )
   const adminUsers = users.filter((userItem) => userItem.role === 'admin')
+  const normalizedUserSearch = userSearchTerm.trim().toLowerCase()
+  const matchesUserSearch = (item) => {
+    if (!normalizedUserSearch) return true
+    return [
+      item.fullName,
+      item.username,
+      item.email,
+      item.studentId,
+      item.role,
+      item.reviewStatus,
+      item.suspended ? 'suspended' : 'active',
+    ]
+      .filter(Boolean)
+      .some((value) => String(value).toLowerCase().includes(normalizedUserSearch))
+  }
+  const filteredRegularUsers = regularUsers.filter(matchesUserSearch)
+  const filteredAdminUsers = adminUsers.filter(matchesUserSearch)
+  const filteredPendingApplications = pendingApplications.filter((application) =>
+    matchesUserSearch({ ...application, reviewStatus: 'PENDING' })
+  )
+
+  const normalizedPostsSearch = postsSearchTerm.trim().toLowerCase()
+  const filteredPosts = postsList.filter((post) => {
+    const matchesFilter =
+      postsFilter === 'all' ||
+      (postsFilter === 'user' && post.source === 'user') ||
+      (postsFilter === 'page' && post.source === 'page') ||
+      (postsFilter === 'suspended' && post.suspended)
+
+    if (!matchesFilter) return false
+    if (!normalizedPostsSearch) return true
+
+    return [
+      post.author,
+      post.pageName,
+      post.username,
+      post.content,
+      post.id,
+      post.userId,
+      post.visibility,
+      post.suspended ? 'suspended' : 'active',
+    ]
+      .filter(Boolean)
+      .some((value) => String(value).toLowerCase().includes(normalizedPostsSearch))
+  })
+
+  const postAuthorSummaries = Array.from(
+    postsList.reduce((summary, post) => {
+      const authorId = String(post.userId || post.authorId || post.ownerId || '')
+      const authorName = post.source === 'page'
+        ? post.pageName || post.author || 'Page'
+        : post.author || post.username || 'User'
+      const key = `${post.source || 'user'}:${authorId || authorName}`
+      const current = summary.get(key) || {
+        key,
+        authorId,
+        authorName,
+        authorType: post.source === 'page' ? 'Page' : 'User',
+        postCount: 0,
+      }
+      current.postCount += 1
+      summary.set(key, current)
+      return summary
+    }, new Map()).values()
+  ).filter((author) =>
+    !normalizedPostsSearch ||
+    [author.authorName, author.authorId, author.authorType]
+      .some((value) => String(value).toLowerCase().includes(normalizedPostsSearch))
+  )
 
   useEffect(() => {
     if (!selectedPost) return
@@ -881,10 +1007,12 @@ export default function Admin() {
   useEffect(() => {
     if (activeSection === 'users') {
       loadUsers()
+      loadPendingApplications()
     }
 
     if (activeSection === 'page-accounts') {
       loadPages()
+      loadAllPosts()
     }
     if (activeSection === 'invitations') {
       loadInviteHistory()
@@ -906,7 +1034,15 @@ export default function Admin() {
       loadReports()
       loadFeedback()
     }
-  }, [activeSection, loadUsers, loadPages, loadInviteHistory, loadReports, loadFeedback])
+  }, [
+    activeSection,
+    loadUsers,
+    loadPendingApplications,
+    loadPages,
+    loadInviteHistory,
+    loadReports,
+    loadFeedback,
+  ])
 
   const sidebarItems = [
     { key: 'dashboard', label: '📊 Dashboard' },
@@ -914,6 +1050,7 @@ export default function Admin() {
     { key: 'page-accounts', label: '🌐 Page Accounts' },
     { key: 'posts', label: '📝 Posts' },
     { key: 'invitations', label: '✉ Invitations' },
+    { key: 'registration', label: '🪪 Registration' },
     { key: 'reports', label: '🚩 Reports' },
     { key: 'feedback', label: '⭐ Feedback' },
   ]
@@ -925,6 +1062,7 @@ export default function Admin() {
     posts: 'Posts',
     'post-details': 'Post Details',
     invitations: 'Invitations',
+    registration: 'Registration Administration',
     reports: 'Reports',
     feedback: 'User Feedback',
     'user-details': 'User Details',
@@ -938,6 +1076,7 @@ export default function Admin() {
     posts: 'Manage posts and content moderation.',
     'post-details': 'Review the selected post, its media, comments, reports, and admin actions.',
     invitations: 'Invite users via email and send a registration link.',
+    registration: 'Control registration methods, email-domain policy, and audit history.',
     reports: 'Review flagged reports and moderation tasks.',
     feedback: 'Review star ratings and feedback submitted by users.',
     'user-details': 'Review account information and complete management actions.',
@@ -946,6 +1085,32 @@ export default function Admin() {
 
   const goToSection = (key) => {
     setActiveSection(key)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const getPagePostCount = (pageItem) => {
+    const pageId = String(pageItem.id || '')
+    const ownerId = String(pageItem.ownerId || '')
+    const pageName = pageItem.pageName || ''
+
+    return postsList.filter((post) => {
+      if (post.source !== 'page') return false
+
+      const postAuthorId = String(post.userId || '')
+      const postOwnerId = String(post.pageOwnerId || '')
+      return (
+        (pageId && postAuthorId === pageId) ||
+        (ownerId && postOwnerId === ownerId) ||
+        (pageName && post.pageName === pageName)
+      )
+    }).length
+  }
+
+  const openPagePosts = (pageItem) => {
+    setPostsFilter('page')
+    setPostsSearchTerm(pageItem.pageName || '')
+    setPostsCategory('posts')
+    setActiveSection('posts')
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
@@ -981,16 +1146,45 @@ export default function Admin() {
                   className={`admin-users-tab ${usersTab === 'regular' ? 'active' : ''}`}
                   onClick={() => setUsersTab('regular')}
                 >
-                  👤 Regular Users ({regularUsers.length})
+                  👤 Regular Users ({filteredRegularUsers.length})
+                </button>
+                <button
+                  type="button"
+                  className={`admin-users-tab ${usersTab === 'pending' ? 'active' : ''}`}
+                  onClick={() => setUsersTab('pending')}
+                >
+                  ⏳ Pending Users ({pendingApplications.length})
                 </button>
                 <button
                   type="button"
                   className={`admin-users-tab ${usersTab === 'admin' ? 'active' : ''}`}
                   onClick={() => setUsersTab('admin')}
                 >
-                  🛡 Admin Accounts ({adminUsers.length})
+                  🛡 Admin Accounts ({filteredAdminUsers.length})
                 </button>
-                <button type="button" className="admin-users-refresh" onClick={() => loadUsers()}>↻ Refresh</button>
+                <button
+                  type="button"
+                  className="admin-users-refresh"
+                  onClick={() => {
+                    loadUsers()
+                    loadPendingApplications()
+                  }}
+                >
+                  ↻ Refresh
+                </button>
+              </div>
+
+              <div className="admin-search-row">
+                <input
+                  type="search"
+                  value={userSearchTerm}
+                  onChange={(event) => setUserSearchTerm(event.target.value)}
+                  placeholder="Search users by name, email, student ID, role, or status..."
+                  aria-label="Search manage users"
+                />
+                {userSearchTerm && (
+                  <button type="button" onClick={() => setUserSearchTerm('')}>Clear</button>
+                )}
               </div>
 
               {usersTab === 'regular' && (
@@ -998,11 +1192,11 @@ export default function Admin() {
                   {loadingUsers && <LoadingState label="Loading users" compact />}
                   {error && <p className="error-text">{error}</p>}
 
-                  {!loadingUsers && regularUsers.length === 0 && !error && (
-                    <p>No regular user accounts found yet.</p>
+                  {!loadingUsers && filteredRegularUsers.length === 0 && !error && (
+                    <p>No regular user accounts match this search.</p>
                   )}
 
-                  {regularUsers.length > 0 && (
+                  {filteredRegularUsers.length > 0 && (
                     <div className="admin-users-table-wrap">
                       <table className="admin-users-table">
                         <thead>
@@ -1017,7 +1211,7 @@ export default function Admin() {
                           </tr>
                         </thead>
                         <tbody>
-                          {regularUsers.map((userItem) => (
+                          {filteredRegularUsers.map((userItem) => (
                             <tr key={userItem.id}>
                               <td>
                                 <span className="admin-name-cell">
@@ -1051,8 +1245,8 @@ export default function Admin() {
                                 </div>
                               </td>
                               <td>
-                                <span className={`admin-status-badge ${userItem.suspended ? 'suspended' : 'active'}`}>
-                                  {userItem.suspended ? 'Suspended' : 'Active'}
+                                <span className={`admin-status-badge ${userItem.suspended ? 'suspended' : userItem.reviewStatus === 'PENDING' ? 'pending' : 'active'}`}>
+                                  {userItem.suspended ? 'Suspended' : userItem.reviewStatus === 'PENDING' ? 'Pending' : 'Active'}
                                 </span>
                               </td>
                               <td>{new Date(userItem.createdAt).toLocaleString()}</td>
@@ -1074,15 +1268,81 @@ export default function Admin() {
                 </>
               )}
 
+              {usersTab === 'pending' && (
+                <>
+                  {loadingPendingApplications && <LoadingState label="Loading pending users" compact />}
+                  {!loadingPendingApplications && filteredPendingApplications.length === 0 && (
+                    <p>No pending users match this search.</p>
+                  )}
+                  {filteredPendingApplications.length > 0 && (
+                    <div className="admin-users-table-wrap">
+                      <table className="admin-users-table">
+                        <thead>
+                          <tr>
+                            <th>Full Name</th>
+                            <th>Student ID</th>
+                            <th>University Email</th>
+                            <th>Status</th>
+                            <th>Rejection Reason</th>
+                            <th>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredPendingApplications.map((application) => (
+                            <tr key={application.id}>
+                              <td>{application.fullName || application.username}</td>
+                              <td>{application.studentId || 'Not provided'}</td>
+                              <td>{application.email}</td>
+                              <td><span className="admin-status-badge pending">Pending</span></td>
+                              <td>
+                                <textarea
+                                  rows="2"
+                                  value={pendingApplicationReasons[application.id] || ''}
+                                  onChange={(event) =>
+                                    setPendingApplicationReasons((current) => ({
+                                      ...current,
+                                      [application.id]: event.target.value,
+                                    }))
+                                  }
+                                  placeholder="Required when rejecting"
+                                />
+                              </td>
+                              <td className="admin-action-cell">
+                                <button
+                                  type="button"
+                                  className="admin-more-actions-btn"
+                                  disabled={reviewingPendingApplicationId === application.id}
+                                  onClick={() => reviewPendingApplication(application.id, 'APPROVED')}
+                                >
+                                  Accept
+                                </button>
+                                <button
+                                  type="button"
+                                  className="admin-delete-btn"
+                                  disabled={reviewingPendingApplicationId === application.id}
+                                  onClick={() => reviewPendingApplication(application.id, 'REJECTED')}
+                                >
+                                  Reject
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              )}
+
                             {usersTab === 'admin' && (
                 <>
-                  {adminUsers.length === 0 && (<p>No admin accounts found.</p>)}
-                  {adminUsers.length > 0 && (
+                  {filteredAdminUsers.length === 0 && (<p>No admin accounts match this search.</p>)}
+                  {filteredAdminUsers.length > 0 && (
                     <div className="admin-users-table-wrap">
                       <table className="admin-users-table">
                         <thead><tr><th>Full Name</th><th>Email</th><th>Role</th><th>Status</th><th>Created At</th><th>Action</th></tr></thead>
                         <tbody>
-                          {adminUsers.map((userItem) => (
+                          {filteredAdminUsers.map((userItem) => (
                             <tr key={userItem.id}>
                               <td>{userItem.fullName || userItem.username}</td>
                               <td>{userItem.email}</td>
@@ -1102,6 +1362,8 @@ export default function Admin() {
             </section>
           </>
         )
+      case 'registration':
+        return <RegistrationAdmin token={token} />
       case 'user-details': {
         if (!selectedUser) {
           return (
@@ -1298,6 +1560,15 @@ export default function Admin() {
                         <h4><span className="admin-name-cell">{pageItem.pageName} {pageItem.verified && <VerifiedBadge size="small" />}</span> {pageItem.verified === false ? <span className="admin-unverified-badge" title="Blue mark disabled">Not Verified</span> : <span className="admin-verified-badge" title="Blue mark enabled">✔ Blue Mark</span>}</h4>
                         <p>{pageItem.email}</p>
                       </div>
+                      <button
+                        type="button"
+                        className="admin-page-post-count"
+                        onClick={() => openPagePosts(pageItem)}
+                        aria-label={`View ${getPagePostCount(pageItem)} posts for ${pageItem.pageName}`}
+                      >
+                        <span>Posts</span>
+                        <strong>{getPagePostCount(pageItem)}</strong>
+                      </button>
                       <div className="admin-page-card-actions">
                         <span className="admin-page-badge">{pageItem.role || 'page'}</span>
                         <button
@@ -1512,35 +1783,126 @@ export default function Admin() {
               <p>Review posts created by users and page accounts. You can delete or suspend posts from here.</p>
             </div>
 
-            <div style={{ marginBottom: '12px' }}>
-              <button type="button" className={`admin-nav-item admin-post-filter-btn ${postsFilter === 'all' ? 'active' : ''}`} onClick={() => setPostsFilter('all')}>All</button>
-              <button type="button" className={`admin-nav-item admin-post-filter-btn ${postsFilter === 'user' ? 'active' : ''}`} onClick={() => setPostsFilter('user')} style={{ marginLeft: '8px' }}>User Posts</button>
-              <button type="button" className={`admin-nav-item admin-post-filter-btn ${postsFilter === 'page' ? 'active' : ''}`} onClick={() => setPostsFilter('page')} style={{ marginLeft: '8px' }}>Page Posts</button>
-              <button type="button" className={`admin-nav-item admin-post-filter-btn ${postsFilter === 'suspended' ? 'active' : ''}`} onClick={() => setPostsFilter('suspended')} style={{ marginLeft: '8px' }}>Suspended</button>
-              <button type="button" onClick={() => loadAllPosts()} style={{ marginLeft: '12px' }}>Refresh</button>
+            <div className="admin-users-tabs" aria-label="Posts categories">
+              <button
+                type="button"
+                className={`admin-users-tab ${postsCategory === 'posts' ? 'active' : ''}`}
+                onClick={() => setPostsCategory('posts')}
+              >
+                Posts
+              </button>
+              <button
+                type="button"
+                className={`admin-users-tab ${postsCategory === 'author-counts' ? 'active' : ''}`}
+                onClick={() => setPostsCategory('author-counts')}
+              >
+                Post Counts by Author
+              </button>
             </div>
 
-            <div className="admin-invite-link" style={{ marginBottom: '20px' }}>
-              <strong>Note:</strong>
-              <span>Admin accounts cannot publish posts. To publish, open a page account's dashboard from the Page Accounts section — posts are published under the page's full name.</span>
-            </div>
+            {postsCategory === 'posts' && (
+              <>
+                <div style={{ marginBottom: '12px' }}>
+                  <button type="button" className={`admin-nav-item admin-post-filter-btn ${postsFilter === 'all' ? 'active' : ''}`} onClick={() => setPostsFilter('all')}>All</button>
+                  <button type="button" className={`admin-nav-item admin-post-filter-btn ${postsFilter === 'user' ? 'active' : ''}`} onClick={() => setPostsFilter('user')} style={{ marginLeft: '8px' }}>User Posts</button>
+                  <button type="button" className={`admin-nav-item admin-post-filter-btn ${postsFilter === 'page' ? 'active' : ''}`} onClick={() => setPostsFilter('page')} style={{ marginLeft: '8px' }}>Page Posts</button>
+                  <button type="button" className={`admin-nav-item admin-post-filter-btn ${postsFilter === 'suspended' ? 'active' : ''}`} onClick={() => setPostsFilter('suspended')} style={{ marginLeft: '8px' }}>Suspended</button>
+                  <button type="button" onClick={() => loadAllPosts()} style={{ marginLeft: '12px' }}>Refresh</button>
+                </div>
 
-            {loadingPosts && <LoadingState label="Loading posts" compact />}
-            {postsLoadError && <p className="error-text" role="alert">{postsLoadError}</p>}
-
-            {!loadingPosts && !postsLoadError && postsList.length === 0 && (
-              <p>No posts found.</p>
+                <div className="admin-search-row">
+                  <input
+                    type="search"
+                    value={postsSearchTerm}
+                    onChange={(event) => setPostsSearchTerm(event.target.value)}
+                    placeholder="Search posts by author, content, post ID, author ID, or status..."
+                    aria-label="Search posts"
+                  />
+                  {postsSearchTerm && (
+                    <button type="button" onClick={() => setPostsSearchTerm('')}>Clear</button>
+                  )}
+                </div>
+              </>
             )}
 
-            {!loadingPosts && postsList.length > 0 && (
-              <div className="admin-posts-list">
-                {postsList.filter((p) => {
-                  if (postsFilter === 'all') return true
-                  if (postsFilter === 'user') return p.source === 'user'
-                  if (postsFilter === 'page') return p.source === 'page'
-                  if (postsFilter === 'suspended') return p.suspended
-                  return true
-                }).map((post) => {
+            {postsCategory === 'author-counts' && (
+              <div className="admin-post-author-summary">
+                <h3>Post Counts by Author</h3>
+                <div className="admin-search-row">
+                  <input
+                    type="search"
+                    value={postsSearchTerm}
+                    onChange={(event) => setPostsSearchTerm(event.target.value)}
+                    placeholder="Search authors..."
+                    aria-label="Search post authors"
+                  />
+                  {postsSearchTerm && (
+                    <button type="button" onClick={() => setPostsSearchTerm('')}>Clear</button>
+                  )}
+                </div>
+                {postAuthorSummaries.length === 0 ? (
+                  <p>No authors match this search.</p>
+                ) : (
+                  <div className="admin-users-table-wrap">
+                    <table className="admin-users-table">
+                      <thead>
+                        <tr>
+                          <th>Author</th>
+                          <th>Author Type</th>
+                          <th>Author ID</th>
+                          <th>Post Count</th>
+                          <th>Details</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {postAuthorSummaries.map((author) => (
+                          <tr key={author.key}>
+                            <td>{author.authorName}</td>
+                            <td>{author.authorType}</td>
+                            <td>{author.authorId || 'Unavailable'}</td>
+                            <td>{author.postCount}</td>
+                            <td>
+                              <button
+                                type="button"
+                                className="admin-more-actions-btn"
+                                onClick={() => {
+                                  setPostsCategory('posts')
+                                  setPostsFilter('all')
+                                  setPostsSearchTerm(author.authorName)
+                                }}
+                              >
+                                View Posts
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {postsCategory === 'posts' && (
+              <>
+                <div className="admin-invite-link" style={{ marginBottom: '20px' }}>
+                  <strong>Note:</strong>
+                  <span>Admin accounts cannot publish posts. To publish, open a page account's dashboard from the Page Accounts section — posts are published under the page's full name.</span>
+                </div>
+
+                {loadingPosts && <LoadingState label="Loading posts" compact />}
+                {postsLoadError && <p className="error-text" role="alert">{postsLoadError}</p>}
+
+                {!loadingPosts && !postsLoadError && postsList.length === 0 && (
+                  <p>No posts found.</p>
+                )}
+                {!loadingPosts && !postsLoadError && postsList.length > 0 && filteredPosts.length === 0 && (
+                  <p>No posts match the current filter and search.</p>
+                )}
+
+                {!loadingPosts && filteredPosts.length > 0 && (
+                  <div className="admin-posts-list">
+                {filteredPosts.map((post) => {
                   const photoCount = getPostPhotoCount(post)
                   const fileCount = getPostFileCount(post)
                   const commentCount = getPostCommentCount(post)
@@ -1620,7 +1982,9 @@ export default function Admin() {
                     </div>
                   )
                 })}
-              </div>
+                  </div>
+                )}
+              </>
             )}
           </section>
         )
@@ -1802,6 +2166,7 @@ export default function Admin() {
                           <button
                             type="button"
                             className="admin-more-actions-btn"
+                            aria-expanded={expandedReportId === report.id}
                             onClick={() => setExpandedReportId((currentId) => currentId === report.id ? null : report.id)}
                           >
                             More actions →

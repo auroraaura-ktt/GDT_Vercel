@@ -13,6 +13,22 @@ const mongoUserSchema = new mongoose.Schema(
     role: { type: String, default: 'user' },
     suspended: { type: Boolean, default: false },
     verified: { type: Boolean, default: false },
+    fullName: { type: String, default: '' },
+    studentId: { type: String, sparse: true, unique: true },
+    accountStatus: { type: String, enum: ['ACTIVE', 'SUSPENDED'], default: 'ACTIVE' },
+    reviewStatus: {
+      type: String,
+      enum: ['APPROVED', 'PENDING', 'REJECTED'],
+      default: 'APPROVED',
+    },
+    registrationMethod: {
+      type: String,
+      enum: ['OTP', 'UNIVERSITY_APPROVAL'],
+      default: 'OTP',
+    },
+    rejectionReason: { type: String, default: '' },
+    reviewedAt: { type: Date, default: null },
+    reviewedBy: { type: String, default: '' },
     createdAt: { type: Date, default: Date.now },
     source: { type: String, default: 'mongo' },
   },
@@ -67,6 +83,39 @@ export async function writeUserToMongo(userData = {}) {
     update.$set.suspended = userData.suspended
   }
 
+  if (typeof userData.fullName === 'string') {
+    update.$set.fullName = userData.fullName
+  }
+
+  if (typeof userData.studentId === 'string') {
+    update.$set.studentId = userData.studentId
+  }
+
+  if (userData.accountStatus) {
+    update.$set.accountStatus = userData.accountStatus
+  }
+
+  if (userData.reviewStatus) {
+    update.$set.reviewStatus = userData.reviewStatus
+  }
+
+  if (userData.registrationMethod) {
+    update.$set.registrationMethod = userData.registrationMethod
+  }
+
+
+  if (typeof userData.rejectionReason === 'string') {
+    update.$set.rejectionReason = userData.rejectionReason
+  }
+
+  if (userData.reviewedAt) {
+    update.$set.reviewedAt = userData.reviewedAt
+  }
+
+  if (typeof userData.reviewedBy === 'string') {
+    update.$set.reviewedBy = userData.reviewedBy
+  }
+
   if (userData.createdAt) {
     update.$set.createdAt = userData.createdAt
   }
@@ -101,6 +150,7 @@ export async function getUserFromMongo(identifier) {
       { id: normalized },
       { email: normalized.toLowerCase() },
       { username: { $regex: `^${escapeRegExp(normalized)}$`, $options: 'i' } },
+      { studentId: normalized },
     ],
   }).lean()
 }
@@ -113,8 +163,64 @@ export async function listNonPageUsersFromMongo() {
   return UserModel.find({ role: { $ne: 'page' } }).sort({ createdAt: -1 }).lean()
 }
 
+export async function getUserByStudentId(studentId) {
+  const normalized = typeof studentId === 'string' ? studentId.trim() : ''
+  if (!normalized) return null
+  return UserModel.findOne({ studentId: normalized }).lean()
+}
+
+
+export async function listUniversityApplicationsFromMongo(status) {
+  const query = { registrationMethod: 'UNIVERSITY_APPROVAL' }
+  if (status) {
+    query.reviewStatus = status
+  }
+
+  return UserModel.find(query).sort({ createdAt: -1 }).lean()
+}
+
+export async function reviewUniversityApplicationInMongo(userId, reviewStatus, fields = {}) {
+  return UserModel.findOneAndUpdate(
+    { id: String(userId), registrationMethod: 'UNIVERSITY_APPROVAL' },
+    {
+      $set: {
+        reviewStatus,
+        rejectionReason: fields.rejectionReason || '',
+        reviewedAt: fields.reviewedAt || new Date(),
+        reviewedBy: fields.reviewedBy || '',
+      },
+    },
+    { returnDocument: 'after' }
+  ).lean()
+}
+
 export async function listPageUsersFromMongo() {
   return UserModel.find({ role: 'page' }).sort({ createdAt: -1 }).lean()
+}
+
+export async function backfillRegistrationReviewFields() {
+  const [accountStatus, reviewStatus, registrationMethod] = await Promise.all([
+    UserModel.updateMany(
+      { accountStatus: { $exists: false } },
+      { $set: { accountStatus: 'ACTIVE' } }
+    ),
+    UserModel.updateMany(
+      { reviewStatus: { $exists: false } },
+      { $set: { reviewStatus: 'APPROVED' } }
+    ),
+    UserModel.updateMany(
+      { registrationMethod: { $exists: false } },
+      { $set: { registrationMethod: 'OTP' } }
+    ),
+  ])
+
+  await UserModel.createIndexes()
+
+  return {
+    accountStatusModified: accountStatus.modifiedCount,
+    reviewStatusModified: reviewStatus.modifiedCount,
+    registrationMethodModified: registrationMethod.modifiedCount,
+  }
 }
 
 export async function updateUserInMongo(userId, fields = {}) {
@@ -156,7 +262,12 @@ export async function listVerifiedUserIds() {
 export async function setUserSuspensionInMongo(userId, suspended) {
   return UserModel.findOneAndUpdate(
     { id: String(userId) },
-    { $set: { suspended: Boolean(suspended) } },
+    {
+      $set: {
+        suspended: Boolean(suspended),
+        accountStatus: suspended ? 'SUSPENDED' : 'ACTIVE',
+      },
+    },
     { returnDocument: 'after' }
   ).lean()
 }

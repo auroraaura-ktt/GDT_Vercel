@@ -10,6 +10,7 @@ import {
 } from '../utils/userPersistence.js'
 import { setPageVerified } from '../utils/pagePersistence.js'
 import { storeImage } from '../utils/imageStore.js'
+import { createRegistrationAuditInMongo } from '../utils/registrationPersistence.js'
 
 export async function getCurrentUser(req, res) {
   const user = await getUserFromMongo(req.user.id)
@@ -26,6 +27,12 @@ export async function getCurrentUser(req, res) {
       createdAt: user.createdAt,
       avatarUrl: user.avatarUrl || '',
       verified: Boolean(user.verified),
+      fullName: user.fullName || '',
+      studentId: user.studentId || '',
+      rejectionReason: user.rejectionReason || '',
+      accountStatus: user.accountStatus || 'ACTIVE',
+      reviewStatus: user.reviewStatus || 'APPROVED',
+      registrationMethod: user.registrationMethod || 'OTP',
     },
   })
 }
@@ -62,6 +69,9 @@ export async function updateCurrentUser(req, res) {
       role: user.role,
       createdAt: user.createdAt,
       avatarUrl: user.avatarUrl || '',
+      accountStatus: user.accountStatus || 'ACTIVE',
+      reviewStatus: user.reviewStatus || 'APPROVED',
+      registrationMethod: user.registrationMethod || 'OTP',
     },
   })
 }
@@ -109,6 +119,9 @@ export async function updateCurrentAvatar(req, res) {
     const updatedUserData = {
       ...mongoUser,
       avatarUrl,
+      accountStatus: mongoUser.accountStatus || 'ACTIVE',
+      reviewStatus: mongoUser.reviewStatus || 'APPROVED',
+      registrationMethod: mongoUser.registrationMethod || 'OTP',
     }
 
     await persistUserToMongo(updatedUserData)
@@ -175,6 +188,11 @@ export async function listUsers(req, res, deps = {}) {
       role: user.role,
       suspended: Boolean(user.suspended),
       verified: user.verified !== undefined ? Boolean(user.verified) : false,
+      fullName: user.fullName || '',
+      studentId: user.studentId || '',
+      accountStatus: user.accountStatus || 'ACTIVE',
+      reviewStatus: user.reviewStatus || 'APPROVED',
+      registrationMethod: user.registrationMethod || 'OTP',
       createdAt: user.createdAt,
     })),
   })
@@ -220,6 +238,17 @@ export async function setUserSuspension(req, res) {
     return res.status(404).json({ message: 'User not found' })
   }
 
+  try {
+    await createRegistrationAuditInMongo({
+      action: suspended ? 'ACCOUNT_SUSPENDED' : 'ACCOUNT_RESTORED',
+      adminId: req.user.id,
+      targetUserId: userId,
+    })
+  } catch (error) {
+    console.error('Suspension audit write failed:', error.message)
+    return res.status(500).json({ message: 'Account updated, but audit history could not be recorded.' })
+  }
+
   return res.json({
     message: suspended ? 'User suspended successfully' : 'User restored successfully',
     user: {
@@ -228,6 +257,9 @@ export async function setUserSuspension(req, res) {
       email: updatedUser.email,
       role: updatedUser.role,
       suspended: Boolean(updatedUser.suspended),
+      accountStatus: updatedUser.accountStatus || 'ACTIVE',
+      reviewStatus: updatedUser.reviewStatus || 'APPROVED',
+      registrationMethod: updatedUser.registrationMethod || 'OTP',
       createdAt: updatedUser.createdAt,
     },
   })
